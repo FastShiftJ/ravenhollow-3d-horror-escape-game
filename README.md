@@ -49,7 +49,7 @@ Der Build nutzt relative Pfade (`base: './'`) und läuft daher auch in Unterordn
 | Taste | Aktion |
 |---|---|
 | W A S D | Bewegen |
-| Maus | Umsehen (Klick ins Bild fängt die Maus) |
+| Maus | Umsehen (Klick ins Bild fängt die Maus). Geht das nicht (z. B. in eingebetteten Seiten), mit gedrückter linker Maustaste ziehen |
 | Shift | Rennen (laut, verbraucht Ausdauer) |
 | Strg oder C | Schleichen (C als Alternative, weil Strg+W unter Windows/Linux den Tab schließt) |
 | E | Interagieren (Türen, Schubladen, Gegenstände, Hinweise …) · am Hebel gedrückt halten |
@@ -59,6 +59,24 @@ Der Build nutzt relative Pfade (`base: './'`) und läuft daher auch in Unterordn
 | 1–6 / Mausrad | Inventar-Slot wählen |
 | Q | Gewählten Gegenstand ablegen |
 | Esc | Pause |
+
+### Touch (Tablet & Handy)
+
+Wird ein Touchscreen erkannt (oder das erste Mal getippt), erscheinen Bildschirm-Steuerelemente:
+
+| Geste / Knopf | Aktion |
+|---|---|
+| Linke Bildschirmhälfte ziehen | Virtueller Joystick zum Bewegen (stufenlos) |
+| Rechte Bildschirmhälfte wischen | Umsehen |
+| Benutzen | Interagieren (am Hebel gedrückt halten) |
+| Lampe · Batterie | Taschenlampe an/aus · Batterie wechseln |
+| Rennen · Ducken | Umschalter (schließen sich gegenseitig aus) |
+| Ablegen · Inventar | Gewählten Gegenstand ablegen · Inventar öffnen |
+| Hotbar antippen | Slot wählen |
+| ⏸ oben rechts | Pause |
+
+Gespielt wird im Querformat; im Hochformat erscheint ein Hinweis zum Drehen.
+Auf Touch-Geräten wird die Auflösung (Pixel-Ratio) auf 1 begrenzt, damit die Bildrate stabil bleibt.
 
 ## Projektstruktur
 
@@ -83,7 +101,7 @@ src/
   world/materials.js   PBR-Materialbibliothek (+ MATERIAL_OVERRIDES für echte Texturen)
   world/textures.js    Prozedurale Texturen (Holzdielen, Tapete, Fliesen, …)
   util/rng.js          Seed-basierter Zufall
-  ui/                  Menü, HUD, Einstellungen (Liquid Glass, #FF7A1A)
+  ui/                  Menü, HUD, Einstellungen (Liquid Glass, #FF7A1A), Touch-Steuerung (touch.js/css)
 ```
 
 ### Eigene Modelle und Texturen

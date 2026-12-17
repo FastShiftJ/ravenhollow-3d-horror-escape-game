@@ -11,6 +11,7 @@ import '@fontsource-variable/inter';
 import * as THREE from 'three';
 import { settings } from './settings.js';
 import { ui } from './ui/ui.js';
+import { TouchControls } from './ui/touch.js';
 import { Input } from './engine/input.js';
 import { buildMaterials, materials } from './world/materials.js';
 import { buildHouse, roomAt } from './world/house.js';
@@ -96,6 +97,15 @@ class Game {
     this.items = new ItemView(this.scene, materials, this.interactor);
     this.sim = new Simulation(this.house, (ev) => this.onSimEvent(ev));
 
+    this.touch = new TouchControls(this.input, {
+      onPause: () => this.pause(),
+      onSelectSlot: (i) => { this.selected = i; },
+    });
+    TouchControls.detect(this.input, () => {
+      this.applyQuality();
+      if (this.state === 'playing') this.touch.show(true);
+    });
+
     this.bindInput();
     this.bindUi();
     settings.onChange(() => this.onSettingsChanged());
@@ -119,7 +129,9 @@ class Game {
 
   applyQuality() {
     const q = QUALITY[settings.get().quality];
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, q.pixelRatio));
+    // Touch-Geräte (Tablets/Handys) rendern höchstens mit Pixelverhältnis 1 – spart viel GPU-Last
+    const cap = this.input?.touchMode ? Math.min(q.pixelRatio, 1) : q.pixelRatio;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, cap));
     if (this.flashlight && this.flashlight.light.shadow.mapSize.x !== q.shadow) {
       const sh = this.flashlight.light.shadow;
       sh.mapSize.set(q.shadow, q.shadow);
@@ -237,7 +249,9 @@ class Game {
     this.input.enabled = true;
     ui.showScreen(null);
     ui.showHud(true);
-    ui.message('Du wachst im Wohnzimmer auf. Es ist stockdunkel.', 5000);
+    ui.message(this.input.touchMode
+      ? 'Du wachst im Wohnzimmer auf. Links bewegen, rechts wischen zum Umsehen.'
+      : 'Du wachst im Wohnzimmer auf. Es ist stockdunkel.', 5000);
     this.input.lock();
     this.canvas.focus();
   }
@@ -328,6 +342,12 @@ class Game {
       if (this.modal === 'reader') { this.closeModal(); return; }
       if (!this.modal && !this.input.locked) this.input.lock();
     });
+    this.input.on('lockerror', () => {
+      if (this.state === 'playing' && !this.input.touchMode && !this._lockHintShown) {
+        this._lockHintShown = true;
+        ui.message('Maus kann hier nicht gefangen werden: Zum Umsehen mit gedrückter linker Maustaste ziehen.', 6000);
+      }
+    });
     this.input.on('lockchange', (locked) => {
       // Pointer-Lock verloren (Esc) → Pause. Scheitert der Lock nur (z. B. zu
       // schneller erneuter Versuch), bleibt das Spiel aktiv; ein Klick fängt die Maus.
@@ -348,6 +368,7 @@ class Game {
         case 'quit': ui.closeSettings(); this.newRound(); this.enterMenu(); break;
         case 'again': this.startSolo(); break;
         case 'close-keypad': this.closeModal(); break;
+        case 'close-reader': if (this.modal === 'reader') this.closeModal(); break;
         default: break;
       }
     });
@@ -469,6 +490,7 @@ class Game {
     this.house.hatch.update(dt);
     this.syncWorld(dt);
 
+    this.touch.show(this.input.touchMode && this.state === 'playing' && this.modal !== 'keypad');
     if (this.state === 'playing') {
       this.player.frozen = !!this.modal;
       this.player.update(dt, this.input, this.house.world, s);

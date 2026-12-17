@@ -59,6 +59,14 @@ export class Player {
       if (input.down('KeyA') || input.down('ArrowLeft')) fx -= 1;
       if (input.down('KeyD') || input.down('ArrowRight')) fx += 1;
     }
+    // Analoger Touch-Joystick hat Vorrang vor den Tasten
+    let analog = 1;
+    const ax = input.axis?.x ?? 0, ay = input.axis?.y ?? 0;
+    const mag = Math.hypot(ax, ay);
+    if (!this.frozen && mag > 0.12) {
+      fx = ax; fz = ay;
+      analog = Math.min(1, (mag - 0.12) / 0.7 + 0.25);
+    }
     const moving = fx !== 0 || fz !== 0;
 
     // --- Schleichen (Strg oder C) ---
@@ -67,12 +75,12 @@ export class Player {
     else if (this.crouching && !world.blocked(this.pos.x, this.pos.y, this.pos.z, RADIUS * 0.9, STAND_H)) this.crouching = false;
 
     // --- Rennen (Shift) mit Ausdauer ---
-    const wantSprint = moving && !this.crouching && input.down('ShiftLeft') && fz < 0;
+    const wantSprint = moving && !this.crouching && input.down('ShiftLeft') && fz < -0.3;
     this.sprinting = wantSprint && this.stamina > 0.05;
     if (this.sprinting) this.stamina = Math.max(0, this.stamina - dt / 6);
     else this.stamina = Math.min(1, this.stamina + dt / (moving ? 9 : 4));
 
-    const speed = this.crouching ? SPEED.crouch : this.sprinting ? SPEED.sprint : SPEED.walk;
+    const speed = (this.crouching ? SPEED.crouch : this.sprinting ? SPEED.sprint : SPEED.walk) * (this.sprinting ? 1 : analog);
     let dx = 0, dz = 0;
     if (moving) {
       const len = Math.hypot(fx, fz);
