@@ -6,8 +6,36 @@ import './ui.css';
 import { settings } from '../settings.js';
 import { ITEM_DEFS, INVENTORY_SLOTS } from '../items.js';
 import { DIFFICULTY } from '../config.js';
+import { HOUSE_LIST, TIER_NAMES } from '../world/layouts.js';
 
 const $ = (sel) => document.querySelector(sel);
+
+/**
+ * Häuserwahl (Hauptmenü und Lobby): Karten mit Name, Größe und Etagen.
+ * @param {HTMLElement} el  Container
+ * @param {string} selected  aktuelle Haus-ID
+ * @param {object} opt  { locked, descEl, onPick(id) }
+ */
+export function renderHousePicker(el, selected, opt = {}) {
+  if (!el.dataset.built) {
+    el.innerHTML = HOUSE_LIST.map((h) => `<button class="house-card ${h.tier}" data-v="${h.id}" role="radio">
+      <span class="tier">${TIER_NAMES[h.tier]}</span><b>${h.name}</b>
+      <span>${h.floors === 1 ? '1 Etage' : `${h.floors} Etagen`} · ${h.size} · ${h.fuses} Sicherungen</span></button>`).join('');
+    el.dataset.built = '1';
+    el.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+      if (!b.disabled) el._onPick?.(b.dataset.v);
+    }));
+  }
+  el._onPick = opt.onPick;
+  el.classList.toggle('locked', !!opt.locked);
+  el.querySelectorAll('button').forEach((b) => {
+    const on = b.dataset.v === selected;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', String(on));
+    b.disabled = !!opt.locked;
+  });
+  if (opt.descEl) opt.descEl.textContent = HOUSE_LIST.find((h) => h.id === selected)?.desc ?? '';
+}
 
 export const ui = {
   /** Zeigt genau einen der Haupt-Screens (oder keinen bei null). */
@@ -238,6 +266,13 @@ function initSettingsForm() {
     syncDifficulty();
   }));
   syncDifficulty();
+
+  // Haus (Solo und als Host; im Multiplayer wählt der Host in der Lobby)
+  const syncHouse = () => renderHousePicker($('#house-pick'), settings.get().house, {
+    descEl: $('#house-desc'),
+    onPick: (id) => { settings.set({ house: id }); syncHouse(); ui.onHousePick?.(id); },
+  });
+  syncHouse();
 
   const name = $('#name-input');
   name.value = settings.get().playerName;

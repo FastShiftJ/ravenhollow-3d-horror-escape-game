@@ -9,7 +9,7 @@
  * Escape-Kette (pro Runde zufällig verteilt über einen Seed):
  *  1. Taschenlampe im Wohnzimmer (Startraum), Batterien als Verbrauchsgut
  *  2. Kellerschlüssel in einer Schublade (EG/OG)
- *  3. Drei Sicherungen im Haus → Sicherungskasten im Keller → Strom (teilweise)
+ *  3. Sicherungen im Haus (2–4, je nach Hausgröße) → Sicherungskasten im Keller → Strom
  *  4. Tresor im Arbeitszimmer (Tastenfeld braucht Strom), 4-stelliger Code:
  *     Kalender (Küche) · Kinderzeichnung · Standuhr (Wohnzimmer) · Zettel
  *  5. Brecheisen im Tresor → Bretter vor der Dachbodenluke abreißen
@@ -24,15 +24,22 @@
  * gefangene Spieler („am Boden“, Wiederbeleben, Zuschauer) und das Rundenende.
  */
 import { createRng } from './util/rng.js';
-import { DIFFICULTY, FUSES_NEEDED, MUSICBOX_DURATION, REVIVE_TIME } from './config.js';
+import { DIFFICULTY, MUSICBOX_DURATION, REVIVE_TIME } from './config.js';
 import { ITEM_DEFS, INVENTORY_SLOTS } from './items.js';
-import { DOOR_DEFS } from './world/house.js';
+import { DOOR_DEFS, LAYOUT, ROOMS } from './world/house.js';
 import { buildNav } from './world/nav.js';
 import { MonsterAI } from './monster.js';
 
-/** Räume, in denen Gegenstände vor dem Strom erreichbar sein müssen */
-const EARLY_ROOMS = ['living', 'study', 'hall', 'dining', 'kitchen', 'kids', 'bedroom', 'upperhall', 'bath', 'sewing'];
-const CELLAR_ROOMS = ['cellar', 'pantry'];
+/**
+ * Raumgruppen des aktuellen Hauses:
+ *  early  – Wohnetagen (vor Keller und Dachboden erreichbar)
+ *  cellar – Keller ohne Heizungsraum (nach dem Kellerschlüssel)
+ */
+function roomGroups() {
+  const early = ROOMS.filter((r) => r.level >= 0 && r.id !== 'attic').map((r) => r.id);
+  const cellar = ROOMS.filter((r) => r.level === -3 && r.id !== 'boiler').map((r) => r.id);
+  return { early, cellar };
+}
 
 const round3 = (v) => Math.round(v * 1000) / 1000;
 const v3 = (p) => [round3(p.x), round3(p.y), round3(p.z)];
@@ -47,9 +54,11 @@ const v3 = (p) => [round3(p.x), round3(p.y), round3(p.z)];
 export function setupRound(seed, difficulty, house, playerIds) {
   const rng = createRng(seed);
   const diff = DIFFICULTY[difficulty] ?? DIFFICULTY.normal;
+  const { early: EARLY_ROOMS, cellar: CELLAR_ROOMS } = roomGroups();
+  const FUSES = house.def.fuses;
 
   const state = {
-    seed, difficulty: diff.id,
+    seed, difficulty: diff.id, house: house.def.id, fusesNeeded: FUSES,
     time: 0, // Rundenzeit in Sekunden (vom Host hochgezählt)
     items: {},
     inventories: {},
@@ -106,22 +115,22 @@ export function setupRound(seed, difficulty, house, playerIds) {
   // 1. Taschenlampe(n) im Wohnzimmer – eine pro Spieler, damit niemand im Dunkeln steht
   for (let i = 0; i < Math.max(1, playerIds.length); i++) add('flashlight', take(['living']));
   // Batterien (Anzahl je Schwierigkeit), eine davon gern in einer Schublade
-  for (let i = 0; i < diff.batteries; i++) {
+  for (let i = 0; i < diff.batteries + house.def.extraBatteries; i++) {
     add('battery', i === 0 ? takeDrawer(EARLY_ROOMS) : take([...EARLY_ROOMS, ...CELLAR_ROOMS]));
   }
   // 2. Kellerschlüssel in einer Schublade im EG/OG
   add('cellarKey', takeDrawer(EARLY_ROOMS.filter((r) => r !== 'living')));
   // 3. Sicherungen in drei verschiedenen Räumen (nicht Heizungsraum/Dachboden)
   const fuseRooms = new Set();
-  for (let i = 0; i < FUSES_NEEDED; i++) {
-    const rooms = i === 2 ? [...EARLY_ROOMS, ...CELLAR_ROOMS] : EARLY_ROOMS.filter((r) => r !== 'living');
+  for (let i = 0; i < FUSES; i++) {
+    const rooms = i === FUSES - 1 ? [...EARLY_ROOMS, ...CELLAR_ROOMS] : EARLY_ROOMS.filter((r) => r !== 'living');
     add('fuse', rng.next() < 0.25 ? takeDrawer(rooms) : take(rooms, fuseRooms));
   }
   // 5. Brecheisen im Tresor, 6. Haustürschlüssel in der Spieluhr
   add('crowbar', { kind: 'safe' });
   add('frontKey', { kind: 'musicbox' });
   // 7. Gewicht (Solo-Lösung) irgendwo vor dem Heizungsraum, Bolzenschneider dahinter
-  add('weight', take([...CELLAR_ROOMS, 'kitchen', 'sewing', 'dining', 'bath']));
+  add('weight', take([...CELLAR_ROOMS, ...['kitchen', 'sewing', 'dining', 'bath', 'laundry', 'scullery', 'storage'].filter((r) => EARLY_ROOMS.includes(r))]));
   add('boltCutter', take(['boiler']));
 
   // 4. Tresorcode + Hinweise
@@ -183,6 +192,15 @@ export function teamHasType(state, type) {
 export class Simulation {
   constructor(house, emit) {
     this.house = house;
+    // Orte für Geräusche (Gitter, Luke, Haustür) aus dem Hausplan
+    const H = house.def.hatch;
+    const grate = DOOR_DEFS.find((d) => d.id === 'boiler');
+    const front = DOOR_DEFS.find((d) => d.id === 'front');
+    this.spots = {
+      grate: [grate.fixed, -2, grate.c],
+      hatch: [H.cx, H.y + 2.6, H.cz],
+      front: [front.c, 1.2, 0.2],
+    };
     this.state = null;
     // Geräusche gehen zusätzlich an die Kreatur
     this.emit = (ev) => {
@@ -217,7 +235,8 @@ export class Simulation {
       if (!id) return;
       const it = s.items[id];
       const a = (i / INVENTORY_SLOTS) * Math.PI * 2;
-      const p = pos ?? [3, 0, 3];
+      const sp = this.house.spawnPoints[0];
+      const p = pos ?? [sp.x, sp.y, sp.z];
       it.holder = null;
       it.at = { kind: 'floor', pos: [round3(p[0] + Math.cos(a) * 0.35), this.floorY(p), round3(p[2] + Math.sin(a) * 0.35)], yaw: a };
     });
@@ -259,8 +278,8 @@ export class Simulation {
     if (grateOpen !== s.doors.boiler.open) {
       s.doors.boiler.open = grateOpen;
       if (grateOpen) f.grateEverOpen = true;
-      this.emit({ type: 'sound', name: 'grate', pos: [10, -2, 9] });
-      this.emit({ type: 'noise', pos: [10, -2, 9], loud: 0.6 });
+      this.emit({ type: 'sound', name: 'grate', pos: this.spots.grate });
+      this.emit({ type: 'noise', pos: this.spots.grate, loud: 0.6 });
     }
 
     this.monster.update(dt);
@@ -404,12 +423,12 @@ export class Simulation {
         if (f.hatchBoarded) {
           if (this.findType(pid, 'crowbar') < 0) return say('Die Luke ist mit Brettern zugenagelt. Du brauchst Werkzeug.');
           f.hatchBoarded = false;
-          this.emit({ type: 'sound', name: 'boards', pos: [6.8, 5.6, 6.8] });
-          this.emit({ type: 'noise', pos: [6.8, 5.6, 6.8], loud: 1.1 });
+          this.emit({ type: 'sound', name: 'boards', pos: this.spots.hatch });
+          this.emit({ type: 'noise', pos: this.spots.hatch, loud: 1.1 });
           return say('Mit dem Brecheisen reißt du die Bretter ab.', true);
         }
         f.hatchOpen = !f.hatchOpen;
-        this.emit({ type: 'sound', name: 'hatch', pos: [6.8, 5.6, 6.8] });
+        this.emit({ type: 'sound', name: 'hatch', pos: this.spots.hatch });
         return { ok: true };
       }
       case 'drawer': {
@@ -427,6 +446,7 @@ export class Simulation {
         if (f.power) return say('Der Strom läuft. Die Sicherungen brummen leise.');
         let inserted = 0;
         let slot;
+        const FUSES_NEEDED = s.fusesNeeded;
         while ((slot = this.findType(pid, 'fuse')) >= 0 && f.fuses < FUSES_NEEDED) {
           this.consume(pid, slot);
           f.fuses++;
@@ -484,15 +504,15 @@ export class Simulation {
         if (f.frontBoards) {
           if (this.findType(pid, 'crowbar') < 0) return say('Die Haustür ist von innen mit Brettern vernagelt. Du brauchst ein Brecheisen.');
           f.frontBoards = false;
-          this.emit({ type: 'sound', name: 'boards', pos: [8, 1.2, 0.2] });
-          this.emit({ type: 'noise', pos: [8, 1.2, 0.2], loud: 1.2 });
+          this.emit({ type: 'sound', name: 'boards', pos: this.spots.front });
+          this.emit({ type: 'noise', pos: this.spots.front, loud: 1.2 });
           return say('Die Bretter sind ab. Dahinter: schwere Ketten.', true);
         }
         if (f.frontChains) {
           if (this.findType(pid, 'boltCutter') < 0) return say('Schwere Ketten sichern die Tür. Du brauchst einen Bolzenschneider.');
           f.frontChains = false;
-          this.emit({ type: 'sound', name: 'chains', pos: [8, 1.2, 0.2] });
-          this.emit({ type: 'noise', pos: [8, 1.2, 0.2], loud: 1.0 });
+          this.emit({ type: 'sound', name: 'chains', pos: this.spots.front });
+          this.emit({ type: 'noise', pos: this.spots.front, loud: 1.0 });
           return say('Die Ketten fallen klirrend zu Boden.', true);
         }
         if (f.frontLocked) {
@@ -500,13 +520,13 @@ export class Simulation {
           if (slot < 0) return say('Die Tür ist abgeschlossen. Der Haustürschlüssel muss irgendwo im Haus sein.');
           this.consume(pid, slot);
           f.frontLocked = false;
-          this.emit({ type: 'sound', name: 'unlock', pos: [8, 1.2, 0.2] });
+          this.emit({ type: 'sound', name: 'unlock', pos: this.spots.front });
           return say('Das Schloss gibt nach.', true);
         }
         if (!f.frontOpen) {
           f.frontOpen = true;
           s.doors.front.open = true;
-          this.emit({ type: 'sound', name: 'doorOpen', pos: [8, 1.2, 0.2] });
+          this.emit({ type: 'sound', name: 'doorOpen', pos: this.spots.front });
           return say('Die Haustür schwingt auf. Kalte Nachtluft. LAUF!', true);
         }
         return { ok: true };
@@ -591,12 +611,12 @@ export function objectiveFor(state, pid) {
   if (!f.power) {
     if (state.doors.cellar.locked) return 'Der Keller ist verschlossen. Durchsuche Schubladen nach dem Kellerschlüssel.';
     const found = f.fuses + Object.values(state.items).filter((i) => i.type === 'fuse' && i.holder).length;
-    return `Finde die Sicherungen (${found}/${FUSES_NEEDED}) und setze sie im Keller ein.`;
+    return `Finde die Sicherungen (${found}/${state.fusesNeeded}) und setze sie im Keller ein.`;
   }
   if (!f.safeOpen) return 'Strom ist da. Öffne den Tresor im Arbeitszimmer – der Code ist im Haus verteilt.';
   if (f.hatchBoarded) {
     return teamHasType(state, 'crowbar')
-      ? 'Reiß mit dem Brecheisen die Bretter vor der Dachbodenluke ab (Obergeschoss).'
+      ? `Reiß mit dem Brecheisen die Bretter vor der Dachbodenluke ab (${LAYOUT?.hatchWhere ?? 'oben'}).`
       : 'Nimm das Brecheisen aus dem Tresor.';
   }
   if (f.music === 'idle' && count('frontKey')) return 'Durchsuche den Dachboden.';

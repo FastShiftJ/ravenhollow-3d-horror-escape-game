@@ -7,7 +7,7 @@
  *             Laufanimation, Schritte und Laute als räumlicher Klang.
  *
  * Verhalten (Zustandsautomat):
- *   dormant      Zu Rundenbeginn regungslos im Obergeschoss (Schonfrist je Schwierigkeit).
+ *   dormant      Zu Rundenbeginn regungslos in einem Schlafraum (Schonfrist je Schwierigkeit).
  *                Wer ihr zu nahe kommt oder ins Gesicht leuchtet, weckt sie sofort.
  *   patrol       Läuft Wegpunkte ab, zieht je nach Schwierigkeit in die Nähe der Spieler.
  *   suspicious   „Misstrauisch“: hat etwas gehört oder kurz gesehen und sieht nach.
@@ -64,7 +64,8 @@ export class MonsterAI {
     this.state = state;
     this.p = (DIFFICULTY[state.difficulty] ?? DIFFICULTY.normal).monster;
     this.rng = createRng((state.seed ^ 0x5bd1e995) >>> 0);
-    const cands = this.nav.nodes.filter((n) => ['bedroom', 'sewing', 'kids'].includes(n.room));
+    const lair = this.house.def?.lair ?? ['bedroom', 'sewing', 'kids'];
+    const cands = this.nav.nodes.filter((n) => lair.includes(n.room));
     const start = this.rng.pick(cands.length ? cands : this.nav.nodes);
     state.monster = {
       pos: [start.x, start.y, start.z], yaw: this.rng.range(0, Math.PI * 2),

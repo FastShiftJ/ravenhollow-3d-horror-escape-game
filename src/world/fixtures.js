@@ -11,7 +11,6 @@
 import * as THREE from 'three';
 
 const _mv = new THREE.Vector3();
-import { FUSES_NEEDED } from '../config.js';
 
 /* ---------- Hinweis-Texturen ---------- */
 
@@ -190,7 +189,22 @@ export class Fixtures {
     obj.traverse((o) => { o.userData.interactable = data; });
     obj.userData.interactable = data;
     this.interactor.add(obj);
+    (this.registered ??= []).push(obj);
     return data;
+  }
+
+  /** Alles wieder abbauen (beim Hauswechsel) */
+  dispose() {
+    for (const o of this.registered ?? []) this.interactor.remove(o);
+    this.registered = [];
+    this.scene.remove(this.group);
+    const shared = new Set(Object.values(this.m));
+    this.group.traverse((o) => {
+      o.geometry?.dispose();
+      const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      for (const m of mats) if (!shared.has(m)) { m.map?.dispose(); m.dispose(); }
+      if (o.isLight) o.dispose?.();
+    });
   }
 
   box(w, h, d, mat, x, y, z, parent = this.group) {
@@ -258,14 +272,16 @@ export class Fixtures {
   /* --- Sicherungskasten (Keller, Wand z = 12) --- */
   buildFuseBox() {
     const a = this.house.anchors.fuseBox;
+    const FUSES_NEEDED = this.house.def.fuses;
     const g = new THREE.Group();
     g.position.copy(a.pos);
     g.rotation.y = a.yaw; // Front zeigt nach -z
     this.box(0.5, 0.62, 0.12, this.m.metal, 0, 0, 0.0, g);
     this.box(0.44, 0.56, 0.01, this.m.blackIron, 0, 0, 0.065, g);
     this.fuseSlots = [];
+    const step = FUSES_NEEDED > 3 ? 0.1 : 0.13;
     for (let i = 0; i < FUSES_NEEDED; i++) {
-      const x = -0.13 + i * 0.13;
+      const x = (i - (FUSES_NEEDED - 1) / 2) * step;
       this.box(0.07, 0.14, 0.02, this.m.porcelain, x, 0.08, 0.075, g);
       const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.09, 10), this.m.porcelain);
       fuse.position.set(x, 0.08, 0.1);
@@ -287,7 +303,10 @@ export class Fixtures {
     sign.position.set(0, 0.42, 0.0);
     g.add(sign);
     this.group.add(g);
-    this.house.world.addStatic([a.pos.x - 0.25, a.pos.y - 0.31, a.pos.z - 0.12], [a.pos.x + 0.25, a.pos.y + 0.31, 12]);
+    // Kollision: Kasten vor der Wand (Front zeigt in Blickrichtung yaw)
+    const fx = Math.sin(a.yaw), fz = Math.cos(a.yaw);
+    const ex = Math.abs(fz) * 0.25 + Math.abs(fx) * 0.08, ez = Math.abs(fx) * 0.25 + Math.abs(fz) * 0.08;
+    this.house.world.addStatic([a.pos.x - ex - fx * 0.05, a.pos.y - 0.31, a.pos.z - ez - fz * 0.05], [a.pos.x + ex - fx * 0.05, a.pos.y + 0.31, a.pos.z + ez - fz * 0.05]);
     this.interactive(g, {
       kind: 'fusebox', id: 'fusebox',
       label: (s) => (s.flags.power ? 'Sicherungskasten (Strom an)' : `Sicherungskasten (${s.flags.fuses}/${FUSES_NEEDED})`),
@@ -298,7 +317,8 @@ export class Fixtures {
   buildSafe() {
     const a = this.house.anchors.safe;
     const g = new THREE.Group();
-    g.position.set(a.pos.x, a.pos.y, a.pos.z - 0.1);
+    g.position.copy(a.pos);
+    g.rotation.y = a.yaw ?? 0; // Front (Tür) zeigt lokal nach +z
     const w = 0.62, h = 0.78, d = 0.55;
     // Korpus (Front bei +z offen)
     this.box(w, 0.05, d, this.m.metal, 0, 0.025, 0, g);
@@ -331,7 +351,9 @@ export class Fixtures {
     this.group.add(g);
     this.safeGroup = g;
     // 'noblock': blockiert die Bewegung, aber nicht die Sicht – sonst wäre der Inhalt nicht greifbar
-    this.house.world.addStatic([g.position.x - w / 2, 0, g.position.z - d / 2], [g.position.x + w / 2, h, g.position.z + d / 2], 'noblock');
+    const odd = Math.abs(Math.sin(g.rotation.y)) > 0.5;
+    const hx = (odd ? d : w) / 2, hz = (odd ? w : d) / 2;
+    this.house.world.addStatic([g.position.x - hx, g.position.y, g.position.z - hz], [g.position.x + hx, g.position.y + h, g.position.z + hz], 'noblock');
     this.interactive(g, {
       kind: 'safe', id: 'safe',
       label: (s) => (s.flags.safeOpen ? 'Tresor (offen)' : s.flags.power ? 'Tresor: Code eingeben' : 'Tresor (Tastenfeld ohne Strom)'),
@@ -389,10 +411,11 @@ export class Fixtures {
 
   /* --- Hebel im Keller (hält das Eisengitter offen) --- */
   buildLever() {
-    const pos = new THREE.Vector3(1.5, -3 + 1.15, 11.9);
+    const a = this.house.anchors.lever;
+    const pos = a.pos.clone();
     const g = new THREE.Group();
     g.position.copy(pos);
-    g.rotation.y = Math.PI; // zeigt nach -z in den Raum
+    g.rotation.y = a.yaw; // zeigt von der Wand in den Raum
     this.box(0.3, 0.5, 0.04, this.m.metal, 0, 0, 0, g);
     this.leverArm = new THREE.Group();
     this.leverArm.position.set(0, 0.12, 0.05);
@@ -420,11 +443,12 @@ export class Fixtures {
   /* --- Barrikade der Haustür --- */
   buildFrontBarricade() {
     const g = new THREE.Group();
+    const fc = this.house.doors.find((d) => d.id === 'front').def.c; // Mitte der Haustür (Wand z = 0)
     this.frontBoards = new THREE.Group();
     const plank = new THREE.BoxGeometry(1.5, 0.18, 0.04);
     for (const [y, rz] of [[0.6, 0.12], [1.25, -0.1], [1.85, 0.06]]) {
       const p = new THREE.Mesh(plank, this.m.planks);
-      p.position.set(8, y, 0.16);
+      p.position.set(fc, y, 0.16);
       p.rotation.z = rz;
       p.castShadow = true;
       this.frontBoards.add(p);
@@ -432,7 +456,7 @@ export class Fixtures {
     g.add(this.frontBoards);
     this.frontChains = new THREE.Group();
     const link = new THREE.TorusGeometry(0.03, 0.008, 6, 10);
-    for (const [sx, sy, ex, ey] of [[7.4, 1.6, 8.6, 0.9], [7.4, 0.9, 8.6, 1.6]]) {
+    for (const [sx, sy, ex, ey] of [[fc - 0.6, 1.6, fc + 0.6, 0.9], [fc - 0.6, 0.9, fc + 0.6, 1.6]]) {
       const n = 22;
       for (let i = 0; i < n; i++) {
         const t = i / (n - 1);
@@ -443,7 +467,7 @@ export class Fixtures {
       }
     }
     const lock = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 0.05), this.m.brass);
-    lock.position.set(8, 1.2, 0.16);
+    lock.position.set(fc, 1.2, 0.16);
     this.frontChains.add(lock);
     g.add(this.frontChains);
     this.group.add(g);
@@ -466,9 +490,10 @@ export class Fixtures {
   buildHatchBoards() {
     this.hatchBoards = new THREE.Group();
     const plank = new THREE.BoxGeometry(1.4, 0.03, 0.16);
-    for (const [z, ry] of [[6.0, 0.35], [6.8, -0.3], [7.6, 0.25]]) {
+    const H = this.house.def.hatch;
+    for (const [dz, ry] of [[0.4, 0.35], [1.2, -0.3], [2.0, 0.25]]) {
       const p = new THREE.Mesh(plank, this.m.planks);
-      p.position.set(6.8, 5.73, z);
+      p.position.set(H.cx, H.y + 2.73, H.z0 + dz);
       p.rotation.y = ry;
       p.castShadow = true;
       this.hatchBoards.add(p);
@@ -504,7 +529,7 @@ export class Fixtures {
     };
     const A = this.house.anchors;
     add('calendar', 'Kalender', 'Ein Tag ist dick rot eingekreist.', drawCalendar(state.hints.calendar), 0.36, 0.49, (m) => {
-      m.position.copy(A.calendar.pos); m.rotation.y = Math.PI / 2;
+      m.position.copy(A.calendar.pos); m.rotation.y = Math.atan2(A.calendar.normal.x, A.calendar.normal.z);
     });
     add('drawing', 'Kinderzeichnung', 'Krakelige Raben über dem Haus.', drawDrawing(state.hints.drawing), 0.32, 0.23, (m) => {
       m.position.copy(A.drawing.pos); m.rotation.x = -Math.PI / 2; m.rotation.z = 0.2;

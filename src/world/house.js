@@ -1,51 +1,52 @@
 /**
- * RAVENHOLLOW – prozedurales Haus.
+ * RAVENHOLLOW – prozedurale Häuser.
  *
- * Koordinaten (Meter): x 0..16 (West→Ost), z 0..12 (Straße/Vorderseite → Garten).
- * Ebenen (Fußbodenoberkante): Keller -3, Erdgeschoss 0, Obergeschoss 3, Dachboden 6.
- *
- * Das Haus besteht aus:
- *  - statischer, nach Material verschmolzener Geometrie (StaticBuilder)
- *  - dynamischen Objekten: Türen, Dachbodenluke + Klappleiter
+ * Koordinaten (Meter): x 0..W (West→Ost), z 0..D (Straße/Vorderseite → Garten).
+ * Ebenen (Fußbodenoberkante) alle 3 m: Keller -3, Erdgeschoss 0, Obergeschosse 3/6,
+ * darüber der Dachboden. Welche Häuser es gibt und wie sie aufgeteilt sind,
+ * steht in layouts.js – dieses Modul baut daraus:
+ *  - statische, nach Material verschmolzene Geometrie (StaticBuilder)
+ *  - dynamische Objekte: Türen, Dachbodenluke + Klappleiter
  *  - Metadaten: Räume, Ablageorte (slots), Verstecke (hides), Schubladen, Anker
  *    für Rätsel-Objekte (Uhr, Kalender, Sicherungskasten …) und Lichter.
+ *
+ * ROOMS, DOOR_DEFS und POWERED_ROOMS beschreiben immer das gerade geladene Haus
+ * (setLayout wird von buildHouse aufgerufen).
  */
 import * as THREE from 'three';
 import { CollisionWorld } from '../engine/physics.js';
 import { StaticBuilder } from './builder.js';
 import * as P from './props.js';
-
-/** Räume, in denen nach Wiederherstellung des Stroms Licht angeht („teilweise“). */
-export const POWERED_ROOMS = ['hall', 'kitchen', 'study', 'cellar', 'boiler', 'upperhall'];
+import { getHouseDef, WALL_H } from './layouts.js';
+import { autoFurnish } from './furnish.js';
 
 export const LEVELS = { basement: -3, ground: 0, upper: 3, attic: 6 };
-const WALL_H = 2.8; // lichte Raumhöhe
 const T = 0.2; // Wandstärke
 
+/** Räume, in denen nach Wiederherstellung des Stroms Licht angeht („teilweise“). */
+export let POWERED_ROOMS = [];
 /** Raumliste – auch für KI, Ziele und zufällige Gegenstandsverteilung. */
-export const ROOMS = [
-  { id: 'living', name: 'Wohnzimmer', level: 0, x0: 0, x1: 6, z0: 0, z1: 7, floor: 'woodFloor' },
-  { id: 'study', name: 'Arbeitszimmer', level: 0, x0: 0, x1: 6, z0: 7, z1: 12, floor: 'woodFloor' },
-  { id: 'hall', name: 'Flur', level: 0, x0: 6, x1: 10, z0: 0, z1: 12, floor: 'woodFloor' },
-  { id: 'dining', name: 'Esszimmer', level: 0, x0: 10, x1: 16, z0: 0, z1: 6, floor: 'woodFloor' },
-  { id: 'kitchen', name: 'Küche', level: 0, x0: 10, x1: 16, z0: 6, z1: 12, floor: 'tiles' },
-  { id: 'kids', name: 'Kinderzimmer', level: 3, x0: 0, x1: 6, z0: 0, z1: 7, floor: 'woodFloor' },
-  { id: 'bedroom', name: 'Schlafzimmer', level: 3, x0: 0, x1: 6, z0: 7, z1: 12, floor: 'woodFloor' },
-  { id: 'upperhall', name: 'Flur (OG)', level: 3, x0: 6, x1: 10, z0: 0, z1: 12, floor: 'woodFloor' },
-  { id: 'bath', name: 'Bad', level: 3, x0: 10, x1: 16, z0: 0, z1: 5, floor: 'tiles' },
-  { id: 'sewing', name: 'Nähzimmer', level: 3, x0: 10, x1: 16, z0: 5, z1: 12, floor: 'woodFloor' },
-  { id: 'cellar', name: 'Keller', level: -3, x0: 0, x1: 10, z0: 0, z1: 12, floor: 'concrete' },
-  { id: 'pantry', name: 'Vorratsraum', level: -3, x0: 10, x1: 16, z0: 0, z1: 6, floor: 'concrete' },
-  { id: 'boiler', name: 'Heizungsraum', level: -3, x0: 10, x1: 16, z0: 6, z1: 12, floor: 'concrete' },
-  { id: 'attic', name: 'Dachboden', level: 6, x0: 0, x1: 16, z0: 3.2, z1: 8.8, floor: 'planks' },
-];
+export let ROOMS = [];
+/**
+ * Türen. axis = Verlaufsrichtung der Wand ('x' = Wand läuft entlang x bei z = fixed,
+ * 'z' = Wand läuft entlang z bei x = fixed). into = Seite, in die die Tür aufschwingt.
+ */
+export let DOOR_DEFS = [];
+/** Aktuell geladene Hausdefinition */
+export let LAYOUT = null;
 
-/** Ebene aus Höhe bestimmen */
+/** Macht ein Haus zum aktuellen (Räume, Türen, Strom) */
+export function setLayout(def) {
+  LAYOUT = def;
+  ROOMS = def.rooms;
+  DOOR_DEFS = def.doors;
+  POWERED_ROOMS = def.powered;
+}
+setLayout(getHouseDef('ravenhollow'));
+
+/** Ebene aus Höhe bestimmen (Keller -3, dann alle 3 m) */
 export function levelOf(y) {
-  if (y < -0.5) return -3;
-  if (y < 2.5) return 0;
-  if (y < 5.5) return 3;
-  return 6;
+  return Math.max(-3, Math.floor((y + 0.5) / 3) * 3);
 }
 
 export function roomAt(x, y, z) {
@@ -55,48 +56,6 @@ export function roomAt(x, y, z) {
   }
   return null;
 }
-
-/* Öffnungen in Bodenplatten (Treppen / Luke) */
-const HOLES = {
-  0: [{ x0: 6, x1: 7.1, z0: 4, z1: 9 }], // Kellertreppe
-  3: [{ x0: 8.9, x1: 10, z0: 3, z1: 8 }], // Haupttreppe
-  6: [{ x0: 6.3, x1: 7.3, z0: 5.6, z1: 8.0 }], // Dachbodenluke
-};
-
-/**
- * Türen. axis = Verlaufsrichtung der Wand ('x' = Wand läuft entlang x bei z = fixed,
- * 'z' = Wand läuft entlang z bei x = fixed). into = Seite, in die die Tür aufschwingt.
- */
-export const DOOR_DEFS = [
-  { id: 'front', name: 'Haustür', level: 0, axis: 'x', fixed: 0, c: 8, w: 1.1, h: 2.2, into: 1, locked: true, front: true },
-  { id: 'living', name: 'Wohnzimmertür', level: 0, axis: 'z', fixed: 6, c: 2, into: -1 },
-  { id: 'study', name: 'Arbeitszimmertür', level: 0, axis: 'z', fixed: 6, c: 10.5, into: -1 },
-  { id: 'livstudy', name: 'Verbindungstür', level: 0, axis: 'x', fixed: 7, c: 4.5, into: 1 },
-  { id: 'dining', name: 'Esszimmertür', level: 0, axis: 'z', fixed: 10, c: 1.5, into: 1 },
-  { id: 'kitchen', name: 'Küchentür', level: 0, axis: 'z', fixed: 10, c: 10.5, into: 1 },
-  { id: 'dinkit', name: 'Durchgang', level: 0, axis: 'x', fixed: 6, c: 13, into: 1 },
-  { id: 'cellar', name: 'Kellertür', level: 0, axis: 'x', fixed: 9, c: 6.55, w: 0.86, into: 1, locked: true, keyItem: 'cellarKey' },
-  { id: 'kids', name: 'Kinderzimmertür', level: 3, axis: 'z', fixed: 6, c: 2, into: -1 },
-  { id: 'bedroom', name: 'Schlafzimmertür', level: 3, axis: 'z', fixed: 6, c: 10.8, into: -1 },
-  { id: 'bath', name: 'Badezimmertür', level: 3, axis: 'z', fixed: 10, c: 1.5, into: 1 },
-  { id: 'sewing', name: 'Nähzimmertür', level: 3, axis: 'z', fixed: 10, c: 10.5, into: 1 },
-  { id: 'pantry', name: 'Vorratsraumtür', level: -3, axis: 'z', fixed: 10, c: 3, into: 1 },
-  { id: 'boiler', name: 'Eisengitter', level: -3, axis: 'z', fixed: 10, c: 9, into: 1, grate: true, locked: true },
-];
-
-/** Fenster (Brüstung sill, Höhe h ab Fußboden). */
-const WINDOWS = {
-  0: { z0: [2, 4.5, 12, 14.5], z12: [3, 8, 14.5], x0: [3.5, 9.5], x16: [3, 9] },
-  3: { z0: [2, 4.5, 8, 12.5], z12: [3, 13], x0: [3.5, 9.5], x16: [2.5, 9] },
-  [-3]: { z0: [3, 13], z12: [4], x0: [6], x16: [] },
-};
-
-/** Innenwände je Ebene: [axis, fixed, from, to, dicke?] */
-const INNER_WALLS = {
-  0: [['z', 6, 0, 12], ['x', 7, 0, 6], ['z', 10, 0, 12], ['x', 6, 10, 16]],
-  3: [['z', 6, 0, 12], ['x', 7, 0, 6], ['z', 10, 0, 12], ['x', 5, 10, 16]],
-  [-3]: [['z', 10, 0, 12], ['x', 6, 10, 16]],
-};
 
 /** Rechteck minus Loch → bis zu 4 Rechtecke */
 function subtract(r, h) {
@@ -156,10 +115,16 @@ function frame(b, axis, fixed, o, y0, thick = T) {
 }
 
 /**
- * Hauptfunktion: baut das gesamte Haus.
+ * Hauptfunktion: baut ein Haus.
+ * @param {THREE.Scene} scene
+ * @param {object} materials
+ * @param {string|object} which  Haus-ID aus layouts.js oder bereits aufgelöste Definition
  * @returns {object} house – siehe Rückgabe unten
  */
-export function buildHouse(scene, materials) {
+export function buildHouse(scene, materials, which = 'ravenhollow') {
+  const def = typeof which === 'string' ? getHouseDef(which) : which;
+  setLayout(def);
+  const { W, D, hx0, hcx, A } = def;
   const world = new CollisionWorld();
   const b = new StaticBuilder(world);
   const group = new THREE.Group();
@@ -169,42 +134,41 @@ export function buildHouse(scene, materials) {
   const ctx = { b, slots: [], hides: [], drawers: [], anchors: {}, props: [], room: '' };
 
   /* ---------- Bodenplatten + Bodenbeläge ---------- */
-  for (const lvStr of ['-3', '0', '3', '6']) {
-    const lv = Number(lvStr);
-    const holes = HOLES[lv] ?? [];
-    const slab = subtractAll([{ x0: -0.1, x1: 16.1, z0: -0.1, z1: 12.1 }], holes);
+  for (const lv of def.slabLevels) {
+    const holes = def.holes[lv] ?? [];
+    const slab = subtractAll([{ x0: -0.1, x1: W + 0.1, z0: -0.1, z1: D + 0.1 }], holes);
     for (const r of slab) {
       b.box(lv === -3 ? 'concrete' : 'plaster', r.x0, lv - 0.2, r.z0, r.x1, lv - 0.02, r.z1, true);
     }
     // Bodenbelag je Raum
     for (const room of ROOMS.filter((rr) => rr.level === lv)) {
-      const rect = lv === 6 ? { x0: 0.1, x1: 15.9, z0: 0.1, z1: 11.9 } : room;
+      const rect = lv === A ? { x0: 0.1, x1: W - 0.1, z0: 0.1, z1: D - 0.1 } : room;
       for (const r of subtractAll([rect], holes)) {
         b.box(room.floor, r.x0, lv - 0.02, r.z0, r.x1, lv, r.z1, true);
       }
     }
   }
   // Fundament unter dem Keller
-  b.box('concrete', -0.1, -3.6, -0.1, 16.1, -3.2, 12.1, true);
+  b.box('concrete', -0.1, -3.6, -0.1, W + 0.1, -3.2, D + 0.1, true);
 
   /* ---------- Außen- und Innenwände ---------- */
   const doorOpenings = (lv, axis, fixed) => DOOR_DEFS
     .filter((d) => d.level === lv && d.axis === axis && Math.abs(d.fixed - fixed) < 0.01)
     .map((d) => ({ c: d.c, w: d.w ?? 0.9, sill: 0, h: d.h ?? 2.1, kind: 'door' }));
 
-  const windowOps = (lv, key) => (WINDOWS[lv]?.[key] ?? []).map((c) => (
-    lv === -3 ? { c, w: 0.8, sill: 2.0, h: 0.5, kind: 'window' }
-      : (lv === 3 && key === 'z0' && c === 12.5) ? { c, w: 0.7, sill: 1.4, h: 0.8, kind: 'window' }
-        : { c, w: 1.0, sill: 0.9, h: 1.3, kind: 'window' }));
+  const windowOps = (lv, key) => (def.windows[lv]?.[key] ?? []).map((wdef) => {
+    if (typeof wdef === 'object') return { ...wdef, kind: 'window' };
+    return lv === -3 ? { c: wdef, w: 0.8, sill: 2.0, h: 0.5, kind: 'window' } : { c: wdef, w: 1.0, sill: 0.9, h: 1.3, kind: 'window' };
+  });
 
   const windows = []; // für Mondlicht und Blitze
-  for (const lv of [-3, 0, 3]) {
+  for (const lv of def.levels) {
     const wallMat = lv === -3 ? 'brick' : 'wallpaper';
     const y0 = lv - 0.2, hgt = WALL_H + 0.2;
     // Außenwände: Öffnungen relativ zu y0 (deshalb sill + 0.2)
     const ext = [
-      ['x', 0, -0.1, 16.1, 'z0'], ['x', 12, -0.1, 16.1, 'z12'],
-      ['z', 0, 0.1, 11.9, 'x0'], ['z', 16, 0.1, 11.9, 'x16'],
+      ['x', 0, -0.1, W + 0.1, 'z0'], ['x', D, -0.1, W + 0.1, 'zD'],
+      ['z', 0, 0.1, D - 0.1, 'x0'], ['z', W, 0.1, D - 0.1, 'xW'],
     ];
     for (const [axis, fixed, from, to, key] of ext) {
       const ops = [...windowOps(lv, key), ...doorOpenings(lv, axis, fixed)].map((o) => ({ ...o, sill: o.sill + 0.2 }));
@@ -218,72 +182,77 @@ export function buildHouse(scene, materials) {
       }
     }
     // Innenwände
-    for (const [axis, fixed, from, to] of INNER_WALLS[lv] ?? []) {
+    for (const [axis, fixed, from, to] of def.innerWalls[lv] ?? []) {
       const ops = doorOpenings(lv, axis, fixed);
       wall(b, wallMat, axis, fixed, from, to, lv, WALL_H, ops);
       for (const o of ops) frame(b, axis, fixed, o, lv);
     }
   }
   // Treppenhaus der Kellertreppe (geht durch Keller und EG)
-  wall(b, 'wallpaper', 'z', 7.1, 4, 9, 0, WALL_H, [], 0.15);
-  wall(b, 'brick', 'z', 7.1, 4, 9, -3, 2.8, [], 0.15);
-  wall(b, 'wallpaper', 'x', 4, 6.1, 7.175, 0, WALL_H, [], 0.15);
+  const sx = hx0 + 1.1;
+  wall(b, 'wallpaper', 'z', sx, 4, 9, 0, WALL_H, [], 0.15);
+  wall(b, 'brick', 'z', sx, 4, 9, -3, 2.8, [], 0.15);
+  wall(b, 'wallpaper', 'x', 4, hx0 + 0.1, sx + 0.075, 0, WALL_H, [], 0.15);
   const cellarDoorOps = doorOpenings(0, 'x', 9);
-  wall(b, 'wallpaper', 'x', 9, 6.1, 7.175, 0, WALL_H, cellarDoorOps, 0.15);
+  wall(b, 'wallpaper', 'x', 9, hx0 + 0.1, sx + 0.075, 0, WALL_H, cellarDoorOps, 0.15);
   frame(b, 'x', 9, cellarDoorOps[0], 0, 0.15);
 
   /* ---------- Treppen ---------- */
-  // Haupttreppe EG → OG (x 8.9..9.9, z 3 → 8)
-  const N = 15, run = 5 / N, rise = 3 / N;
-  for (let i = 0; i < N; i++) {
-    const z0 = 3 + i * run, z1 = z0 + run, top = (i + 1) * rise;
-    b.box('darkWood', 8.9, 0, z0, 9.9, top - 0.04, z1, true);
-    b.box('woodFloor', 8.9, top - 0.04, z0 - 0.02, 9.9, top, z1, true);
+  const N = 15;
+  for (const s of def.stairs) {
+    const run = (s.zHigh - s.zLow) / N, rise = (s.yHigh - s.yLow) / N;
+    if (s.style === 'main') {
+      // Stufen von vorne (zLow) nach hinten (zHigh) ansteigend
+      for (let i = 0; i < N; i++) {
+        const z0 = s.zLow + i * run, z1 = z0 + run, top = s.yLow + (i + 1) * rise;
+        b.box('darkWood', s.x0, s.yLow, z0, s.x1, top - 0.04, z1, true);
+        b.box('woodFloor', s.x0, top - 0.04, z0 - 0.02, s.x1, top, z1, true);
+      }
+      // Wange am Treppenrand
+      b.box('darkWood', s.stringer, s.yLow, s.zLow, s.stringer + 0.06, s.yLow + 0.15, s.zHigh, false);
+    } else {
+      // Kellertreppe: von zHigh (oben) nach zLow (unten) absteigend
+      for (let i = 0; i < N; i++) {
+        const z1 = s.zHigh - i * run, z0 = z1 - run, top = s.yHigh - (i + 1) * rise;
+        b.box('planks', s.x0, s.yLow, z0, s.x1, top, z1, true);
+      }
+    }
   }
-  // Wange + Geländer am Treppenrand im EG
-  b.box('darkWood', 8.84, 0, 3, 8.9, 0.15, 8, false);
-  // Kellertreppe EG → Keller (x 6.1..7.0, z 9 → 4 abwärts)
-  for (let i = 0; i < N; i++) {
-    const z1 = 9 - i * run, z0 = z1 - run, top = -(i + 1) * rise;
-    b.box('planks', 6.1, -3, z0, 7.025, top, z1, true);
-  }
-  // Geländer im OG um das Treppenloch
-  railing(b, 'z', 8.85, 3, 8, 3);
-  railing(b, 'x', 2.95, 8.85, 9.9, 3);
+  // Geländer um die Treppenlöcher
+  for (const rl of def.railings) railing(b, rl.axis, rl.fixed, rl.from, rl.to, rl.y);
 
   /* ---------- Dachgeschoss: Kniestöcke, Giebel, Dach ---------- */
-  buildRoof(b);
+  buildRoof(b, def);
 
   /* ---------- Möbel ---------- */
-  furnish(ctx);
+  Object.assign(ctx.anchors, def.coreAnchors);
+  if (def.furnish) def.furnish(ctx, def);
+  else autoFurnish(ctx, def);
 
   /* ---------- Außenbereich (nur durch Fensterritzen sichtbar) ---------- */
-  b.box('exterior', -40, -0.3, -40, 56, -0.02, -0.1, false);
-  b.box('exterior', -40, -0.3, 12.1, 56, -0.02, 52, false);
-  b.box('exterior', -40, -0.3, -0.1, -0.1, -0.02, 12.1, false);
-  b.box('exterior', 16.1, -0.3, -0.1, 56, -0.02, 12.1, false);
-  // Kahle Bäume als Silhouetten
-  const trees = [[-6, -5], [-3, -12], [22, -4], [25, 9], [-7, 16], [12, 20], [4, -15], [19, -14]];
+  const E = 40;
+  b.box('exterior', -E, -0.3, -E, W + E, -0.02, -0.1, false);
+  b.box('exterior', -E, -0.3, D + 0.1, W + E, -0.02, D + E, false);
+  b.box('exterior', -E, -0.3, -0.1, -0.1, -0.02, D + 0.1, false);
+  b.box('exterior', W + 0.1, -0.3, -0.1, W + E, -0.02, D + 0.1, false);
+  // Kahle Bäume als Silhouetten (relativ zur Hausgröße verteilt)
+  const trees = [[-6, -5], [-3, -12], [W + 6, -4], [W + 9, D * 0.75], [-7, D + 4], [W * 0.75, D + 8], [W * 0.25, -15], [W + 3, -14]];
   for (const [tx, tz] of trees) {
     b.box('exterior', tx - 0.25, 0, tz - 0.25, tx + 0.25, 9, tz + 0.25, false);
     b.box('exterior', tx - 2, 5, tz - 0.1, tx + 0.1, 5.3, tz + 0.1, false);
     b.box('exterior', tx, 6.5, tz - 1.8, tx + 0.15, 6.7, tz, false);
   }
   // Veranda vor der Haustür
-  b.box('planks', 6.5, -0.2, -2.2, 9.5, 0, -0.1, true);
+  b.box('planks', hcx - 1.5, -0.2, -2.2, hcx + 1.5, 0, -0.1, true);
 
   /* ---------- Lampenfassungen (leuchten erst, wenn der Strom wieder da ist) ---------- */
   const lampSpots = [];
-  for (const r of ROOMS) {
-    const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
-    if (r.id === 'attic') continue;
-    let lx = cx, lz = cz;
-    if (r.id === 'hall' || r.id === 'upperhall') { lx = 8; lz = 1.5; }
-    const top = r.level + WALL_H;
+  for (const spot of def.lampSpots) {
+    const { x: lx, z: lz, top } = spot;
     b.box('blackIron', lx - 0.01, top - 0.5, lz - 0.01, lx + 0.01, top, lz + 0.01, false);
-    const powered = POWERED_ROOMS.includes(r.id);
+    const powered = POWERED_ROOMS.includes(spot.room);
     b.box(powered ? 'bulbOn' : 'bulb', lx - 0.06, top - 0.62, lz - 0.06, lx + 0.06, top - 0.5, lz + 0.06, false);
-    lampSpots.push({ room: r.id, powered, pos: new THREE.Vector3(lx, top - 0.7, lz) });
+    lampSpots.push({ room: spot.room, powered, pos: new THREE.Vector3(lx, top - 0.7, lz) });
   }
 
   /* ---------- Statische Meshes erzeugen ---------- */
@@ -294,14 +263,11 @@ export function buildHouse(scene, materials) {
   const doors = DOOR_DEFS.map((d) => createDoor(d, group, world, materials));
 
   /* ---------- Dachbodenluke mit Klappleiter ---------- */
-  const hatch = createHatch(group, world, materials);
+  const hatch = createHatch(group, world, materials, def.hatch);
 
   /* ---------- Mondlicht an ausgewählten Fenstern ---------- */
   const moonLights = [];
-  const moonSpots = [
-    [3, 1.6, 0.7], [15.3, 1.6, 9], [3.3, 4.6, 0.7], [8, 4.6, 0.7], [4, -1.0, 0.6], [8, 7.4, 6],
-  ];
-  for (const [x, y, z] of moonSpots) {
+  for (const [x, y, z] of def.moonSpots) {
     const l = new THREE.PointLight(0x7f9cc8, 2.2, 7, 2);
     l.position.set(x, y, z);
     l.userData.base = l.intensity;
@@ -317,15 +283,52 @@ export function buildHouse(scene, materials) {
     h.room = roomAt(h.inside.x, h.inside.y + 0.1, h.inside.z)?.id ?? h.room;
   });
 
+  const spawn = findSpawn(def, world);
   return {
-    group, world, staticMeshes, doors, hatch, windows, moonLights, lampSpots,
+    def, id: def.id, group, world, staticMeshes, doors, hatch, windows, moonLights, lampSpots,
     slots: ctx.slots, hides: ctx.hides, drawers: ctx.drawers, anchors: ctx.anchors, props: ctx.props,
-    spawnPoints: [
-      new THREE.Vector3(2.6, 0, 2.0), new THREE.Vector3(3.6, 0, 1.6),
-      new THREE.Vector3(2.6, 0, 5.4), new THREE.Vector3(4.0, 0, 4.8),
-    ],
+    spawnPoints: spawn.points, spawnYaw: spawn.yaw,
     interactables: [...doors, hatch],
+    /** Gibt Geometrie und Lichter frei (beim Hauswechsel) */
+    dispose() {
+      scene.remove(group);
+      group.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.isLight) o.dispose?.();
+      });
+    },
   };
+}
+
+/**
+ * Startpunkte im Wohnzimmer: vorgegeben oder freie Stellen nahe der Raummitte,
+ * Blick in Richtung Raummitte.
+ */
+function findSpawn(def, world) {
+  const living = ROOMS.find((r) => r.id === 'living');
+  const cx = (living.x0 + living.x1) / 2, cz = (living.z0 + living.z1) / 2;
+  let pts;
+  if (def.spawnPoints) pts = def.spawnPoints.map(([x, z]) => [x, z]);
+  else {
+    const cands = [];
+    for (let x = living.x0 + 0.7; x <= living.x1 - 0.7; x += 0.35) {
+      for (let z = living.z0 + 0.7; z <= living.z1 - 0.7; z += 0.35) {
+        if (world.blocked(x, 0, z, 0.45, 1.75)) continue;
+        cands.push([x, z, Math.hypot(x - cx, z - cz)]);
+      }
+    }
+    cands.sort((a, b) => a[2] - b[2]);
+    pts = [];
+    for (const c of cands) {
+      if (pts.every((p) => Math.hypot(p[0] - c[0], p[1] - c[1]) > 1.0)) pts.push(c);
+      if (pts.length === 4) break;
+    }
+    if (!pts.length) pts = [[cx, cz]];
+  }
+  const p0 = pts[0];
+  // Kamera blickt bei yaw 0 nach -z; Vorwärts = (-sin yaw, -cos yaw)
+  const yaw = def.spawnYaw ?? (Math.hypot(cx - p0[0], cz - p0[1]) > 0.3 ? Math.atan2(-(cx - p0[0]), -(cz - p0[1])) : 0);
+  return { points: pts.map(([x, z]) => new THREE.Vector3(x, 0, z)), yaw };
 }
 
 /* ---------- Hilfsbauten ---------- */
@@ -369,45 +372,48 @@ function addWindow(b, axis, fixed, o, y0, lv) {
   }
 }
 
-function buildRoof(b) {
-  const A = 6;
+function buildRoof(b, def) {
+  const { W, D, A, kz0, kz1 } = def;
+  const ridge = D / 4; // Firsthöhe über dem Dachboden (Dachneigung 1:2)
+  const knee = kz0 * 0.5; // Höhe der Kniestöcke
   // Kniestöcke
-  b.box('planks', 0.1, A, 3.1, 15.9, 7.6, 3.2, true);
-  b.box('planks', 0.1, A, 8.8, 15.9, 7.6, 8.9, true);
-  b.world.addStatic([0, A, 3.0], [16, A + 3.5, 3.2]);
-  b.world.addStatic([0, A, 8.8], [16, A + 3.5, 9.0]);
-  // Giebel als extrudiertes Dreieck mit Rundfenster-Öffnung (quadratisch angenähert)
+  b.box('planks', 0.1, A, kz0 - 0.1, W - 0.1, A + knee, kz0, true);
+  b.box('planks', 0.1, A, kz1, W - 0.1, A + knee, kz1 + 0.1, true);
+  b.world.addStatic([0, A, kz0 - 0.2], [W, A + 3.5, kz0]);
+  b.world.addStatic([0, A, kz1], [W, A + 3.5, kz1 + 0.2]);
+  // Giebel als extrudiertes Dreieck mit (quadratischer) Fensteröffnung
   const shape = new THREE.Shape();
-  shape.moveTo(-0.1, 0); shape.lineTo(12.1, 0); shape.lineTo(6, 3.05); shape.lineTo(-0.1, 0);
+  shape.moveTo(-0.1, 0); shape.lineTo(D + 0.1, 0); shape.lineTo(D / 2, ridge + 0.05); shape.lineTo(-0.1, 0);
   const hole = new THREE.Path();
-  hole.moveTo(5.6, 1.0); hole.lineTo(6.4, 1.0); hole.lineTo(6.4, 1.8); hole.lineTo(5.6, 1.8); hole.lineTo(5.6, 1.0);
+  const hz = D / 2;
+  hole.moveTo(hz - 0.4, 1.0); hole.lineTo(hz + 0.4, 1.0); hole.lineTo(hz + 0.4, 1.8); hole.lineTo(hz - 0.4, 1.8); hole.lineTo(hz - 0.4, 1.0);
   shape.holes.push(hole);
   const gable = new THREE.ExtrudeGeometry(shape, { depth: 0.2, bevelEnabled: false });
   // Shape liegt in XY (x=z_welt, y=Höhe), Extrusion entlang Z → in Welt-X drehen
-  for (const gx of [-0.1, 15.9]) {
+  for (const gx of [-0.1, W - 0.1]) {
     const m = new THREE.Matrix4().makeTranslation(gx, A, 0).multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2));
     // nach Drehung zeigt Extrusionsrichtung nach +x, Shape-x nach +z
     const fix = new THREE.Matrix4().makeTranslation(0.2, 0, 0);
     b.geometry('brick', gable, m.premultiply(fix), true);
-    b.box('windowGlow', gx + 0.05, A + 1.0, 5.6, gx + 0.15, A + 1.8, 6.4, false);
-    b.box('darkWood', gx + 0.02, A + 1.38, 5.6, gx + 0.18, A + 1.42, 6.4, false);
+    b.box('windowGlow', gx + 0.05, A + 1.0, hz - 0.4, gx + 0.15, A + 1.8, hz + 0.4, false);
+    b.box('darkWood', gx + 0.02, A + 1.38, hz - 0.4, gx + 0.18, A + 1.42, hz + 0.4, false);
   }
-  b.world.addStatic([-0.1, A, 0], [0.1, A + 3.5, 12]);
-  b.world.addStatic([15.9, A, 0], [16.1, A + 3.5, 12]);
+  b.world.addStatic([-0.1, A, 0], [0.1, A + 3.5, D]);
+  b.world.addStatic([W - 0.1, A, 0], [W + 0.1, A + 3.5, D]);
   // Dachflächen (zwei geneigte Platten) – Unterseite sichtbar im Dachboden
-  const slope = Math.atan2(3.0, 6.0);
-  const len = Math.hypot(6.6, 3.3);
-  const roofGeo = new THREE.BoxGeometry(16.8, 0.15, len);
+  const slope = Math.atan2(ridge, D / 2);
+  const len = Math.hypot(D / 2 + 0.6, ridge + 0.3);
+  const roofGeo = new THREE.BoxGeometry(W + 0.8, 0.15, len);
   for (const side of [-1, 1]) {
     const m = new THREE.Matrix4();
-    const cz = side < 0 ? 3.0 - 0.15 : 9.0 + 0.15;
+    const cz = side < 0 ? D / 4 - 0.15 : D * 0.75 + 0.15;
     m.makeRotationX(side < 0 ? -slope : slope);
-    m.premultiply(new THREE.Matrix4().makeTranslation(8, A + 1.5 + 0.1, cz));
+    m.premultiply(new THREE.Matrix4().makeTranslation(W / 2, A + ridge / 2 + 0.1, cz));
     b.geometry('planks', roofGeo, m, false);
   }
   // Dachbalken
-  for (let x = 1; x < 16; x += 2.5) b.box('darkWood', x - 0.08, A, 5.94, x + 0.08, A + 3.0, 6.06, false);
-  b.box('darkWood', 0, A + 2.85, 5.9, 16, A + 3.0, 6.1, false);
+  for (let x = 1; x < W; x += 2.5) b.box('darkWood', x - 0.08, A, hz - 0.06, x + 0.08, A + ridge, hz + 0.06, false);
+  b.box('darkWood', 0, A + ridge - 0.15, hz - 0.1, W, A + ridge, hz + 0.1, false);
 }
 
 /* ---------- Türen ---------- */
@@ -516,50 +522,52 @@ function createGrate(def, parent, world, materials) {
   return door;
 }
 
-/** Dachbodenluke mit herunterklappbarer Leiter (Treppe x 6.3..7.3, z 8 → 5.6). */
-function createHatch(parent, world, materials) {
+/** Dachbodenluke mit herunterklappbarer Leiter (Leiter von z1 unten nach z0 oben). */
+function createHatch(parent, world, materials, H) {
+  const { x0, x1, z0, z1, y } = H;
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, top = y + 3;
   const g = new THREE.Group();
   parent.add(g);
-  // Lukendeckel – klappt um die Kante bei x = 7.3 nach oben in den Dachboden
+  // Lukendeckel – klappt um die Kante bei x1 nach oben in den Dachboden
   const lidPivot = new THREE.Group();
-  lidPivot.position.set(7.3, 5.78, 6.8);
+  lidPivot.position.set(x1, top - 0.22, cz);
   g.add(lidPivot);
-  const lid = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.06, 2.4), materials.planks);
-  lid.position.set(-0.5, 0, 0);
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.06, z1 - z0), materials.planks);
+  lid.position.set(-(x1 - x0) / 2, 0, 0);
   lid.castShadow = lid.receiveShadow = true;
   lidPivot.add(lid);
-  const lidCollider = world.addDynamic([6.3, 5.75, 5.6], [7.3, 6.0, 8.0], 'hatch');
+  const lidCollider = world.addDynamic([x0, top - 0.25, z0], [x1, top, z1], 'hatch');
 
   // Klappleiter: einzelne Stufen-Meshes + dynamische Kollisionsboxen
   const ladder = new THREE.Group();
   ladder.visible = false;
   g.add(ladder);
   const steps = [];
-  const n = 12, run = 0.2, rise = 0.25;
-  const stepGeo = new THREE.BoxGeometry(0.96, 0.05, run);
+  const n = 12, run = (z1 - z0) / n, rise = 3 / n;
+  const stepGeo = new THREE.BoxGeometry(x1 - x0 - 0.04, 0.05, run);
   for (let i = 0; i < n; i++) {
-    const z1 = 8.0 - i * run, z0 = z1 - run, top = 3 + (i + 1) * rise;
+    const zz1 = z1 - i * run, zz0 = zz1 - run, st = y + (i + 1) * rise;
     const m = new THREE.Mesh(stepGeo, materials.planks);
-    m.position.set(6.8, top - 0.025, (z0 + z1) / 2);
+    m.position.set(cx, st - 0.025, (zz0 + zz1) / 2);
     m.castShadow = m.receiveShadow = true;
     ladder.add(m);
-    const c = world.addDynamic([6.3, 3, z0], [7.3, top, z1], 'ladder');
+    const c = world.addDynamic([x0, y, zz0], [x1, st, zz1], 'ladder');
     c.enabled = false;
     steps.push(c);
   }
   // Holme
-  const railGeo = new THREE.BoxGeometry(0.06, 0.08, Math.hypot(2.4, 3) + 0.2);
-  for (const x of [6.32, 7.28]) {
+  const railGeo = new THREE.BoxGeometry(0.06, 0.08, Math.hypot(z1 - z0, 3) + 0.2);
+  for (const x of [x0 + 0.02, x1 - 0.02]) {
     const r = new THREE.Mesh(railGeo, materials.darkWood);
-    r.position.set(x, 4.5, 6.8);
-    r.rotation.x = Math.atan2(3, 2.4);
+    r.position.set(x, y + 1.5, cz);
+    r.rotation.x = Math.atan2(3, z1 - z0);
     ladder.add(r);
   }
 
   const hatch = {
     kind: 'hatch', id: 'hatch', name: 'Dachbodenluke', mesh: lid, open: false,
     locked: true, // verbarrikadiert: Bretter, Ketten, Schloss (siehe puzzles.js)
-    center: new THREE.Vector3(6.8, 5.7, 6.8),
+    center: new THREE.Vector3(cx, top - 0.3, cz),
     label() {
       return this.open ? 'Leiter hochklappen' : (this.locked ? 'Dachbodenluke (vernagelt)' : 'Dachbodenluke öffnen');
     },
@@ -576,107 +584,4 @@ function createHatch(parent, world, materials) {
   };
   lid.userData.interactable = hatch;
   return hatch;
-}
-
-/* ---------- Einrichtung ---------- */
-
-function furnish(ctx) {
-  const G = 0, U = 3, B = -3, A = 6;
-  // --- Erdgeschoss ---
-  // Wohnzimmer (Startraum)
-  P.sofa(ctx, 1.0, G, 3.5, 1, 2.0);
-  P.table(ctx, 2.4, G, 3.5, 1, 1.0, 0.6, 0.45);
-  P.chair(ctx, 3.6, G, 5.6, 2);
-  P.fireplace(ctx, 2.0, G, 6.55, 2);
-  P.grandfatherClock(ctx, 5.7, G, 5.5, 3);
-  P.shelf(ctx, 5.72, G, 4.0, 3, 1.2, 1.9);
-  P.dresser(ctx, 0.33, G, 6.0, 1);
-  // Arbeitszimmer
-  P.table(ctx, 2.5, G, 11.3, 2, 1.6, 0.8);
-  P.chair(ctx, 2.5, G, 10.5, 0);
-  P.shelf(ctx, 0.28, G, 8.2, 1);
-  P.shelf(ctx, 0.28, G, 10.8, 1);
-  P.dresser(ctx, 5.67, G, 8.9, 3);
-  P.wardrobe(ctx, 1.9, G, 7.42, 0); // Versteck im Erdgeschoss
-  ctx.anchors.safe = { pos: new THREE.Vector3(5.5, G, 7.55), yaw: Math.PI };
-  // Esszimmer
-  P.table(ctx, 13, G, 3, 0, 2.0, 1.0);
-  P.chair(ctx, 12.4, G, 2.2, 0); P.chair(ctx, 13.6, G, 2.2, 0);
-  P.chair(ctx, 12.4, G, 3.8, 2); P.chair(ctx, 13.6, G, 3.8, 2);
-  P.dresser(ctx, 15.67, G, 5.0, 3, '', 1.4);
-  P.shelf(ctx, 10.3, G, 4.0, 1, 1.2, 1.9, 'darkWood', '', true);
-  // Küche
-  P.counter(ctx, 12.2, G, 11.6, 2, 2.4);
-  P.stove(ctx, 14.0, G, 11.6, 2);
-  P.fridge(ctx, 15.55, G, 11.55, 2);
-  P.table(ctx, 13.0, G, 8.5, 0, 1.2, 0.8);
-  P.chair(ctx, 13.0, G, 7.7, 0);
-  P.dresser(ctx, 15.67, G, 7.2, 3, '', 0.9);
-  P.wardrobe(ctx, 10.42, G, 6.95, 1); // Besenschrank – Versteck
-  ctx.anchors.calendar = { pos: new THREE.Vector3(10.11, 1.5, 8.0), normal: new THREE.Vector3(1, 0, 0) };
-  // Flur
-  P.coatRack(ctx, 6.4, G, 0.6);
-  P.dresser(ctx, 9.67, G, 0.55, 3, '', 0.8);
-
-  // --- Obergeschoss ---
-  // Kinderzimmer
-  P.bed(ctx, 1.125, U, 5.5, 1, false);
-  P.wardrobe(ctx, 5.6, U, 5.6, 3);
-  P.toyBox(ctx, 2.5, U, 0.35, 0);
-  P.table(ctx, 3.8, U, 3.5, 0, 0.9, 0.6, 0.6);
-  P.chair(ctx, 3.8, U, 2.9, 0);
-  P.rockingChair(ctx, 1.0, U, 2.0, 1);
-  ctx.anchors.drawing = { pos: new THREE.Vector3(3.8, U + 0.61, 3.5) };
-  // Schlafzimmer
-  P.bed(ctx, 3.0, U, 8.125, 0, true);
-  P.dresser(ctx, 1.6, U, 7.33, 0, '', 0.45);
-  P.dresser(ctx, 4.4, U, 7.33, 0, '', 0.45);
-  P.wardrobe(ctx, 0.4, U, 11.0, 1);
-  P.dresser(ctx, 5.67, U, 8.6, 3);
-  // Bad
-  P.bathtub(ctx, 14.5, U, 4.5, 0);
-  P.toilet(ctx, 15.65, U, 1.5, 3);
-  P.sink(ctx, 14.0, U, 0.35, 0);
-  P.shelf(ctx, 10.3, U, 3.8, 1, 0.8, 1.6);
-  // Nähzimmer
-  P.shelf(ctx, 12.5, U, 5.28, 0, 1.5);
-  P.shelf(ctx, 14.5, U, 5.28, 0, 1.5);
-  P.table(ctx, 13.0, U, 9.0, 0, 1.4, 0.8);
-  P.chair(ctx, 13.0, U, 8.3, 0);
-  P.wardrobe(ctx, 15.6, U, 7.2, 3);
-  P.crate(ctx, 11.0, U, 7.0, 0.6);
-  P.crate(ctx, 11.0, U, 11.3, 0.5);
-  // Flur OG
-  P.dresser(ctx, 6.33, U, 0.6, 1, '', 0.8);
-
-  // --- Keller ---
-  P.workbench(ctx, 4.0, B, 11.5, 2);
-  P.shelf(ctx, 0.28, B, 3.0, 1, 1.2, 1.9, 'planks', '', true);
-  P.shelf(ctx, 0.28, B, 5.0, 1, 1.2, 1.9, 'planks', '', true);
-  P.crate(ctx, 2.0, B, 1.0, 0.7);
-  P.crate(ctx, 2.8, B, 1.3, 0.5);
-  P.crate(ctx, 8.6, B, 1.4, 0.6);
-  P.sheetCovered(ctx, 4.5, B, 6.0, 1.5, 1.0, 0.8);
-  P.sheetCovered(ctx, 2.5, B, 8.5, 1.0, 1.4, 1.0);
-  P.wardrobe(ctx, 9.6, B, 10.8, 3);
-  ctx.anchors.fuseBox = { pos: new THREE.Vector3(8.0, B + 1.5, 11.88), yaw: Math.PI };
-  // Vorratsraum
-  P.shelf(ctx, 15.72, B, 2.0, 3, 1.2, 1.9, 'planks', '', true);
-  P.shelf(ctx, 15.72, B, 4.0, 3, 1.2, 1.9, 'planks', '', true);
-  P.shelf(ctx, 12.5, B, 0.28, 0, 1.2, 1.9, 'planks', '', true);
-  P.crate(ctx, 11.0, B, 5.2, 0.6);
-  // Heizungsraum
-  P.boiler(ctx, 13.5, B, 11.4, 2);
-  P.crate(ctx, 11.0, B, 7.0, 0.6);
-  P.workbench(ctx, 15.5, B, 8.0, 3);
-
-  // --- Dachboden ---
-  P.trunk(ctx, 3.0, A, 4.0, 0);
-  P.rockingChair(ctx, 12.0, A, 6.5, 3);
-  P.crate(ctx, 14.5, A, 4.2, 0.7);
-  P.crate(ctx, 14.6, A, 5.0, 0.5);
-  P.sheetCovered(ctx, 10.0, A, 7.8, 1.4, 1.1, 0.8);
-  P.table(ctx, 2.0, A, 6.8, 0, 0.7, 0.5, 0.7);
-  ctx.anchors.musicBox = { pos: new THREE.Vector3(2.0, A + 0.7, 6.8) };
-  P.crate(ctx, 5.0, A, 4.0, 0.6);
 }

@@ -16,6 +16,7 @@ export const DEFAULTS = Object.freeze({
   showFps: false,
   strongEffects: true, // Blitze, Filmkorn, Bildflackern (aus = abgeschwächt, z. B. bei Lichtempfindlichkeit)
   difficulty: 'normal', // easy | normal | nightmare
+  house: 'ravenhollow', // Haus-ID aus world/layouts.js
 });
 
 function sanitize(raw) {
@@ -32,6 +33,7 @@ function sanitize(raw) {
   s.showFps = !!raw.showFps;
   s.strongEffects = raw.strongEffects !== false;
   if (['easy', 'normal', 'nightmare'].includes(raw.difficulty)) s.difficulty = raw.difficulty;
+  if (typeof raw.house === 'string' && /^[a-z0-9-]{1,32}$/.test(raw.house)) s.house = raw.house;
   return s;
 }
 

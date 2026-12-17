@@ -16,7 +16,7 @@ import { createNet, isValidCode, NetError } from './net.js';
 import { settings } from './settings.js';
 import { MAX_PLAYERS, PLAYER_COLORS } from './config.js';
 
-const PROTOCOL = 1;
+const PROTOCOL = 2; // 2: Häuserwahl
 const SEND_RATE = 1 / 20; // Sekunden zwischen Zustands-/Posen-Paketen
 const REQUEST_TIMEOUT = 6000;
 const HEARTBEAT = 1000; // ms – Lebenszeichen, auch in der Lobby
@@ -78,6 +78,7 @@ export class Session {
     this.lobby = {
       code,
       difficulty: settings.get().difficulty,
+      house: settings.get().house,
       players: [{ pid: 'p0', name: this.myName(), color: PLAYER_COLORS[0], ready: true, host: true }],
     };
     this.net.onPeerJoin((peer) => {
@@ -178,6 +179,12 @@ export class Session {
     this.broadcastLobby();
   }
 
+  setHouse(id) {
+    if (!this.isHost || this.inGame) return;
+    this.lobby.house = id;
+    this.broadcastLobby();
+  }
+
   allReady() {
     return this.lobby.players.every((p) => p.ready);
   }
@@ -187,7 +194,7 @@ export class Session {
     if (!this.isHost || this.inGame) return false;
     this.inGame = true;
     const ids = this.lobby.players.map((p) => p.pid);
-    const state = this.game.createNetRound(ids, this.lobby.difficulty);
+    const state = this.game.createNetRound(ids, this.lobby.difficulty, this.lobby.house);
     this.net.send({ t: 'start', state, lobby: this.lobby });
     this.game.startNetRound(state);
     return true;

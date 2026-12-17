@@ -7,7 +7,32 @@ Fast-Shift_J Studios · Three.js · Vite · statisch hostbar (Cloudflare Pages).
 > Gegenstände, Inventar, komplette Escape-Kette, die Kreatur „Der Hausherr“ mit
 > Verstecken, Wiederbeleben und Game Over, Koop-Multiplayer für 2–4 Spieler
 > mit Roomcode, Lobby, Chat und Pings sowie Atmosphäre: Gewitter, Post-Processing,
-> Sanity-Effekte, räumliche Klangkulisse und dynamische Auflösung.
+> Sanity-Effekte, räumliche Klangkulisse und dynamische Auflösung. Dazu sechs
+> Häuser von klein bis riesig (siehe „Die Häuser“).
+> Dazu **sechs Häuser** in drei Größen (klein, mittel, riesig).
+
+## Die Häuser
+
+Im Hauptmenü wählst du das Haus für Solo-Runden (die Wahl wird gespeichert). Im Koop
+wählt der Host das Haus in der Lobby; alle Mitspieler bauen es automatisch mit.
+
+| Haus | Größe | Etagen | Fläche | Sicherungen | Besonderheit |
+|---|---|---|---|---|---|
+| Krähenkate | klein | 1 + Keller + Dachboden | 12 × 12 m | 2 | eng, wenige Verstecke, Luke im Flur |
+| Das Witwenhaus | klein | 2 + Keller + Dachboden | 13 × 12 m | 2 | schmal und hoch |
+| Ravenhollow | mittel | 2 + Keller + Dachboden | 16 × 12 m | 3 | das Original, von Hand eingerichtet |
+| Altes Pfarrhaus | mittel | 2 + Keller + Dachboden | 18 × 14 m | 3 | Bibliothek, Waschküche, lange Flure |
+| Herrenhaus Düsterwald | riesig | 3 + Keller + Dachboden | 24 × 18 m | 4 | Dienstbotenetage, Ahnengalerie |
+| Villa Schwarzwasser | riesig | 2 + Keller + Dachboden | 30 × 16 m | 4 | zwei Flügel mit Durchgangszimmern |
+
+Die Escape-Kette ist in jedem Haus vollständig. Größere Häuser brauchen mehr Sicherungen
+und haben dafür zusätzliche Batterien. Die Kreatur schläft zu Rundenbeginn in einem der
+hinteren Schlafräume.
+
+**Eigene Häuser:** in `src/world/layouts.js` einen Eintrag in `HOUSE_SPECS` anlegen. Ein Haus
+wird als Zellraster links und rechts des Flurs beschrieben (Spaltenbreiten, Zeilentiefen,
+Raum-IDs). Türen, Fenster, Treppen, Keller, Dachboden und Möbel entstehen automatisch
+(`src/world/furnish.js`). Pflicht-Räume sind `living`, `study`, `kitchen` und `kids`.
 
 ## Die Escape-Kette
 
@@ -16,10 +41,10 @@ festgelegt (den der Host erzeugt) – jede Runde ist anders.
 
 1. **Taschenlampe** im Wohnzimmer (Startraum). Batterien sind Verbrauchsgut (`R` wechselt).
 2. **Kellerschlüssel** liegt in einer Schublade im Erd- oder Obergeschoss.
-3. **Drei Sicherungen** im Haus verteilt → **Sicherungskasten** im Keller → Strom geht teilweise an.
+3. **Sicherungen** (2–4, je nach Haus) im Haus verteilt → **Sicherungskasten** im Keller → Strom geht teilweise an.
 4. **Tresor** im Arbeitszimmer (Tastenfeld braucht Strom). Die vier Ziffern stecken in
-   Kalender (Küche) · Kinderzeichnung (Raben zählen) · Standuhr (Wohnzimmer) · Zettel.
-5. **Brecheisen** im Tresor → Bretter vor der Dachbodenluke (Obergeschoss) abreißen.
+   Kalender · Kinderzeichnung (Raben zählen) · Standuhr · Zettel.
+5. **Brecheisen** im Tresor → Bretter vor der Dachbodenluke (oberste Etage) abreißen.
 6. **Spieluhr** auf dem Dachboden aufziehen – laut! – ein Geheimfach gibt den **Haustürschlüssel** frei.
 7. **Hebel** im Keller hält das **Eisengitter** zum Heizungsraum offen: zu zweit hält einer
    den Hebel (E gedrückt halten), der andere geht durch. Solo: **Gusseisengewicht** an den Hebel hängen.
@@ -231,7 +256,9 @@ src/
   interact.js          Anvisieren + Sichtlinienprüfung
   engine/physics.js    AABB-Kollisionswelt mit Stufen-Steigen
   engine/input.js      Tastatur, Maus, Pointer Lock
-  world/house.js       Prozedurales Haus (Räume, Wände, Türen, Treppen, Luke)
+  world/layouts.js     Häuser als Daten (HOUSE_SPECS) + Auflösung zu Räumen, Türen, Fenstern, Treppen
+  world/house.js       Baut ein Haus aus seiner Definition (Wände, Türen, Treppen, Luke, Dach)
+  world/furnish.js     Automatische Einrichtung je Raumtyp (Möbel an Wänden, Tische frei im Raum)
   world/props.js       Prozedurale Möbel (+ Ablageorte, Verstecke, GLB-Anker)
   world/fixtures.js    Rätsel-Objekte: Schubladen, Sicherungskasten, Tresor, Hinweise,
                        Spieluhr, Hebel, Barrikaden, Deckenlampen, Verstecke

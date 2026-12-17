@@ -13,12 +13,11 @@
  * Bewusst einfach gehalten (kein Navmesh), damit die Daten auch für eigene,
  * später per GLB eingesetzte Häuser leicht erzeugt oder per Hand ergänzt werden können.
  */
-import { DOOR_DEFS, levelOf, roomAt } from './house.js';
+import { DOOR_DEFS, LAYOUT, levelOf, roomAt } from './house.js';
 
 const SPACING = 0.8;
 const RADIUS = 0.28; // Freiraum der Kreatur
 const HEIGHT = 1.8;
-const LEVELS = [-3, 0, 3, 6];
 
 export class NavGraph {
   constructor() {
@@ -182,10 +181,11 @@ export function buildNav(house) {
   };
 
   // 1. Rasterpunkte je Ebene
+  const def = house.def ?? LAYOUT;
   const grid = new Map(); // "lv:i:j" → node
-  for (const lv of LEVELS) {
-    for (let i = 0; 0.4 + i * SPACING < 16; i++) {
-      for (let j = 0; 0.4 + j * SPACING < 12; j++) {
+  for (const lv of def.slabLevels) {
+    for (let i = 0; 0.4 + i * SPACING < def.W; i++) {
+      for (let j = 0; 0.4 + j * SPACING < def.D; j++) {
         const x = 0.4 + i * SPACING, z = 0.4 + j * SPACING;
         // Nur innerhalb echter Räume (nicht hinter den Kniestöcken des Dachbodens)
         if (roomAt(x, lv + 0.1, z) && free(x, lv, z)) grid.set(`${lv}:${i}:${j}`, nav.addNode(x, lv, z));
@@ -226,23 +226,29 @@ export function buildNav(house) {
   }
 
   // Kellertreppe: Flur → (Kellertür) → oberste Stufe → Kellerboden
-  const cellarHall = nav.addNode(6.55, 0, 9.6);
-  const cellarTop = nav.addNode(6.55, -0.2, 8.75);
-  const cellarFoot = nav.addNode(6.55, -3, 3.5);
+  const cd = DOOR_DEFS.find((d) => d.id === 'cellar');
+  const cellarHall = nav.addNode(cd.c, 0, 9.6);
+  const cellarTop = nav.addNode(cd.c, -0.2, 8.75);
+  const cellarFoot = nav.addNode(cd.c, -3, 3.5);
   nav.link(cellarHall, cellarTop, { door: 'cellar' });
   nav.link(cellarTop, cellarFoot, { stairs: true });
   attach(cellarHall); attach(cellarFoot);
   cellarTop.level = 0; // gilt als Erdgeschoss (oben an der Treppe)
 
-  // Haupttreppe EG → OG
-  const stairFoot = nav.addNode(9.4, 0, 2.4);
-  const stairTop = nav.addNode(9.4, 3, 8.6);
-  nav.link(stairFoot, stairTop, { stairs: true });
-  attach(stairFoot); attach(stairTop);
+  // Haupttreppen (EG → OG, OG → 2. OG)
+  for (const s of def.stairs) {
+    if (s.style !== 'main') continue;
+    const x = (s.x0 + s.x1) / 2;
+    const foot = nav.addNode(x, s.yLow, s.zLow - 0.6);
+    const top = nav.addNode(x, s.yHigh, s.zHigh + 0.6);
+    nav.link(foot, top, { stairs: true });
+    attach(foot); attach(top);
+  }
 
-  // Klappleiter OG → Dachboden (nur bei offener Luke)
-  const ladderFoot = nav.addNode(6.8, 3, 8.55);
-  const ladderTop = nav.addNode(6.8, 6, 5.2);
+  // Klappleiter zum Dachboden (nur bei offener Luke)
+  const H = def.hatch;
+  const ladderFoot = nav.addNode(H.cx, H.y, H.z1 + 0.55);
+  const ladderTop = nav.addNode(H.cx, H.y + 3, H.z0 - 0.4);
   nav.link(ladderFoot, ladderTop, { hatch: true, costMul: 1.8 });
   attach(ladderFoot); attach(ladderTop);
 

@@ -104,6 +104,11 @@
           <span class="tile-title">Einstellungen</span>
           <span class="tile-text">Grafik, Lautstärke, Maus.</span>
         </button>
+        <div class="tile glass tile-houses">
+          <span class="eyebrow">Haus · Solo und als Host</span>
+          <div class="house-pick" id="house-pick" role="radiogroup" aria-label="Haus"></div>
+          <span class="diff-desc" id="house-desc"></span>
+        </div>
         <div class="tile glass tile-controls">
           <span class="eyebrow">Steuerung</span>
           <ul class="keys">
@@ -171,6 +176,9 @@
             <button data-v="easy">Leicht</button><button data-v="normal">Normal</button><button data-v="nightmare">Albtraum</button>
           </div>
           <span class="diff-desc" id="lobby-difficulty-desc"></span>
+          <span class="eyebrow lobby-house-label">Haus</span>
+          <div class="house-pick compact" id="lobby-house" role="radiogroup" aria-label="Haus"></div>
+          <span class="diff-desc" id="lobby-house-desc"></span>
           <p class="hint-small" id="lobby-hint"></p>
         </div>
       </div>

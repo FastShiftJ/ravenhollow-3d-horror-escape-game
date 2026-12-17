@@ -1,10 +1,11 @@
 /**
  * Koop-Bildschirme: „Raum beitreten“ (Code-Eingabe) und die Lobby
- * (Roomcode, Einladungslink, Spielerliste, Bereit-Status, Schwierigkeit).
+ * (Roomcode, Einladungslink, Spielerliste, Bereit-Status, Schwierigkeit, Haus).
  * Reines DOM. Die Logik (wer ist Host, wer darf starten) kommt von außen.
  */
 import { DIFFICULTY, MAX_PLAYERS } from '../config.js';
 import { normalizeCode, isValidCode } from '../net.js';
+import { renderHousePicker } from './ui.js';
 
 const $ = (sel) => document.querySelector(sel);
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -131,6 +132,8 @@ export const lobbyUi = {
       b.disabled = !isHost;
     });
     $('#lobby-difficulty-desc').textContent = DIFFICULTY[lobby.difficulty]?.desc ?? '';
+    // Haus: ebenfalls nur der Host
+    renderHousePicker($('#lobby-house'), lobby.house, { locked: !isHost, descEl: $('#lobby-house-desc'), onPick: (id) => this.houseCb?.(id) });
 
     const main = $('#lobby-main');
     const others = lobby.players.filter((p) => !p.host);
@@ -147,9 +150,12 @@ export const lobbyUi = {
       main.disabled = false;
       main.textContent = me?.ready ? 'Bereit ✓' : 'Bereit';
       main.classList.toggle('ready-on', !!me?.ready);
-      $('#lobby-hint').textContent = 'Der Host wählt die Schwierigkeit und startet die Runde.';
+      $('#lobby-hint').textContent = 'Der Host wählt Schwierigkeit und Haus und startet die Runde.';
     }
   },
+
+  /** Auswahl eines Hauses (nur für den Host wirksam). */
+  onHouse(cb) { this.houseCb = cb; },
 
   /** Klicks auf die Schwierigkeits-Buttons (nur für den Host wirksam). */
   onDifficulty(cb) {

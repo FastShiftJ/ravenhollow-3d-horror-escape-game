@@ -18,6 +18,7 @@ import { TouchControls } from './ui/touch.js';
 import { Input } from './engine/input.js';
 import { buildMaterials, materials } from './world/materials.js';
 import { buildHouse, roomAt, POWERED_ROOMS } from './world/house.js';
+import { getHouseDef } from './world/layouts.js';
 import { PostFX } from './fx/post.js';
 import { Atmosphere } from './fx/atmosphere.js';
 import { Fixtures } from './world/fixtures.js';
@@ -112,7 +113,7 @@ class Game {
     await buildMaterials(s.quality, Math.min(q.aniso, r.capabilities.getMaxAnisotropy()), (p) => ui.setProgress(0.05 + p * 0.65, 'Erzeuge Texturen …'));
     ui.setProgress(0.75, 'Baue das Haus …');
     await tick();
-    this.house = buildHouse(this.scene, materials);
+    this.house = buildHouse(this.scene, materials, settings.get().house);
     ui.setProgress(0.84, 'Verstecke Gegenstände …');
     await tick();
 
@@ -131,10 +132,11 @@ class Game {
     this.items = new ItemView(this.scene, materials, this.interactor);
     ui.setProgress(0.88, 'Der Hausherr erwacht …');
     await tick();
-    this.sim = new Simulation(this.house, (ev) => {
+    this.simEmit = (ev) => {
       this.onSimEvent(ev);
       if (this.mode === 'host') this.session?.hostEvent(ev);
-    });
+    };
+    this.sim = new Simulation(this.house, this.simEmit);
     this.monster = new MonsterView(this.scene);
     this.remote = new RemotePlayers(this.scene);
 
@@ -144,6 +146,8 @@ class Game {
     });
     lobbyUi.initJoin((code) => this.joinRoom(code));
     lobbyUi.onDifficulty((d) => this.session?.setDifficulty(d));
+    lobbyUi.onHouse((id) => { settings.set({ house: id }); this.session?.setHouse(id); });
+    ui.onHousePick = (id) => this.selectHouse(id);
     TouchControls.detect(this.input, () => {
       this.applyQuality();
       if (this.state === 'playing') this.touch.show(true);
@@ -219,15 +223,53 @@ class Game {
   }
 
   /** Host: Runde für alle Spieler der Lobby erzeugen (Session ruft das auf). */
-  createNetRound(ids, difficulty) {
+  createNetRound(ids, difficulty, house) {
     this.difficulty = difficulty;
+    if (house) this.loadHouse(house);
     return this.newRound(randomSeed(), ids);
+  }
+
+  /**
+   * Wechselt das Haus: Geometrie, Rätselobjekte, Wegnetz und Simulation werden
+   * neu aufgebaut. Gegenstände, Kreatur-Optik und Spieler bleiben bestehen.
+   * @returns {boolean} true, wenn tatsächlich gewechselt wurde
+   */
+  loadHouse(id) {
+    const def = getHouseDef(id);
+    if (this.house?.id === def.id) return false;
+    for (const it of this.house.interactables) this.interactor.remove(it.mesh);
+    this.fixtures.dispose();
+    this.house.dispose();
+    this.house = buildHouse(this.scene, materials, def);
+    this.interactor.world = this.house.world;
+    for (const it of this.house.interactables) this.interactor.add(it.mesh);
+    this.fixtures = new Fixtures(this.scene, this.house, materials, this.interactor);
+    this.atmo.house = this.house;
+    this.sim = new Simulation(this.house, this.simEmit);
+    this.monster.initialized = false;
+    // Sofort einen passenden Rundenzustand anlegen (Türen, Schubladen des neuen Hauses)
+    this.gs = this.sim.newRound(randomSeed(), this.difficulty, [this.pid]);
+    this.items.clear();
+    this.fixtures.setupRound(this.gs);
+    // Andere Lichtanzahl → Shader jetzt vorkompilieren statt beim ersten Blick zu ruckeln
+    this.renderer.compile(this.scene, this.camera);
+    return true;
+  }
+
+  /** Hauptmenü: anderes Haus gewählt → Kulisse im Hintergrund wechseln. */
+  selectHouse(id) {
+    if (this.state !== 'menu') return;
+    if (this.loadHouse(id)) {
+      this.newRound();
+      ui.showScreen('menu');
+    }
   }
 
   /** Beide Seiten: Runde mit dem Zustand des Hosts beginnen. */
   startNetRound(state) {
     if (this.mode === 'client') {
       this.difficulty = state.difficulty;
+      if (state.house) this.loadHouse(state.house);
       this.applyRound(state);
     }
     this.beginPlay();
@@ -389,6 +431,7 @@ class Game {
     this.mode = 'solo';
     this.pid = LOCAL_ID;
     this.difficulty = settings.get().difficulty;
+    this.loadHouse(settings.get().house);
     this.newRound();
     this.beginPlay();
   }
@@ -398,7 +441,7 @@ class Game {
     audio.init();
     const ids = Object.keys(this.gs.players).sort();
     const slot = Math.max(0, ids.indexOf(this.pid));
-    this.player.spawn(this.house.spawnPoints[slot % this.house.spawnPoints.length], -Math.PI * 0.25);
+    this.player.spawn(this.house.spawnPoints[slot % this.house.spawnPoints.length], this.house.spawnYaw);
     this.state = 'playing';
     this.input.enabled = true;
     document.body.classList.toggle('mp', this.online);
@@ -659,6 +702,11 @@ class Game {
     if (!this.session) return;
     if (!this.bgWorker) this.startBackgroundTicker();
     lobbyUi.render(lobby, this.session.pid, this.mode === 'host');
+    // Gewähltes Haus schon in der Lobby bauen (Kulisse + kein Warten beim Start)
+    if (lobby.house && this.state !== 'playing' && this.state !== 'paused' && this.loadHouse(lobby.house)) {
+      this.newRound();
+      ui.showScreen('lobby');
+    }
   }
 
   /** Host: „Runde starten“ · Client: „Bereit“ umschalten. */
@@ -1310,7 +1358,7 @@ class Game {
     this.menuTime += dt;
     const t = this.menuTime * 0.08;
     const z = 1.2 + (Math.sin(t) * 0.5 + 0.5) * 1.6;
-    this.camera.position.set(8 + Math.sin(t * 0.7) * 0.4, 1.55 + Math.sin(this.menuTime * 0.9) * 0.02, z);
+    this.camera.position.set(this.house.def.hcx + Math.sin(t * 0.7) * 0.4, 1.55 + Math.sin(this.menuTime * 0.9) * 0.02, z);
     this.camera.rotation.set(-0.05 + Math.sin(t * 1.3) * 0.04, Math.PI + Math.sin(t * 0.9) * 0.6, 0, 'YXZ');
   }
 }
@@ -1324,4 +1372,4 @@ game.init().catch((err) => {
 });
 
 // Debug-Zugriff für Tests (nur mit ?debug in der URL)
-if (new URLSearchParams(location.search).has('debug')) window.__RH = game;
+if (new URLSearchParams(location.search).has('debug')) { window.__RH = game; game.THREE = THREE; }
