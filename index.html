@@ -26,6 +26,13 @@
       <div class="stamina"><div class="stamina-fill" id="stamina-fill"></div></div>
     </div>
     <div class="hud-messages" id="hud-messages"></div>
+    <div class="hotbar glass" id="hotbar"></div>
+    <div class="hotbar-label" id="hotbar-label"></div>
+    <div class="inventory glass hidden" id="inventory">
+      <span class="eyebrow">Inventar</span>
+      <div class="inv-list" id="inv-list"></div>
+      <p class="hint-small"><kbd>1</kbd>–<kbd>6</kbd> / Mausrad auswählen · <kbd>Q</kbd> ablegen · <kbd>R</kbd> Batterie wechseln · <kbd>Tab</kbd> schließen</p>
+    </div>
     <div class="hud-fps" id="hud-fps"></div>
   </div>
 
@@ -82,6 +89,9 @@
             <li><kbd>Strg</kbd>/<kbd>C</kbd> Schleichen</li>
             <li><kbd>E</kbd> Interagieren</li>
             <li><kbd>F</kbd> Taschenlampe</li>
+            <li><kbd>R</kbd> Batterie wechseln</li>
+            <li><kbd>Tab</kbd> Inventar · <kbd>Q</kbd> Ablegen</li>
+            <li><kbd>1</kbd>–<kbd>6</kbd> Slot wählen</li>
             <li><kbd>Esc</kbd> Pause</li>
           </ul>
         </div>
@@ -125,6 +135,43 @@
         <label class="check"><input type="checkbox" id="set-fps" /> FPS anzeigen</label>
       </div>
       <p class="hint-small">Grafikqualität „Niedrig“ reduziert Auflösung und Schatten – ideal für ältere Laptops. Einstellungen werden lokal gespeichert.</p>
+    </div>
+  </section>
+
+  <!-- ============ Hinweis ansehen ============ -->
+  <section id="reader" class="screen modal hidden" aria-label="Hinweis">
+    <div class="panel glass reader-panel">
+      <span class="eyebrow" id="reader-title"></span>
+      <div class="reader-img" id="reader-img"></div>
+      <p class="reader-caption" id="reader-caption"></p>
+      <p class="hint-small"><kbd>E</kbd> oder Klick schließt</p>
+    </div>
+  </section>
+
+  <!-- ============ Tresor-Tastenfeld ============ -->
+  <section id="keypad" class="screen modal hidden" aria-label="Tresor">
+    <div class="panel glass keypad-panel">
+      <div class="panel-head">
+        <span class="eyebrow">Tresor</span>
+        <button class="icon-btn" data-action="close-keypad" aria-label="Schließen">✕</button>
+      </div>
+      <div class="keypad-display" id="keypad-display">____</div>
+      <div class="keypad-engraving">Kalender · Raben · Uhr · Zettel</div>
+      <div class="keypad-grid" id="keypad-grid"></div>
+    </div>
+  </section>
+
+  <!-- ============ Endbildschirm ============ -->
+  <section id="end" class="screen hidden">
+    <div class="panel glass end-panel">
+      <span class="eyebrow" id="end-eyebrow">Entkommen</span>
+      <h2 id="end-title">Du bist entkommen.</h2>
+      <p class="end-sub" id="end-sub"></p>
+      <div class="end-stats" id="end-stats"></div>
+      <div class="stack">
+        <button class="btn primary" data-action="again">Nochmal spielen</button>
+        <button class="btn" data-action="quit">Zum Hauptmenü</button>
+      </div>
     </div>
   </section>
 

@@ -63,7 +63,9 @@ export function sofa(ctx, x, y, z, rot = 0, w = 2.0) {
     p.box('fabric', w / 2 - 0.18, 0.45, -0.45, w / 2, 0.65, 0.45, false);
     p.box('darkWood', -w / 2, 0, -0.45, w / 2, 0.1, 0.45, false);
   }
-  collider(p, -w / 2, 0, -0.45, w / 2, 0.6, 0.45);
+  // Sitzfläche und Rückenlehne getrennt, damit Gegenstände auf dem Polster erreichbar sind
+  collider(p, -w / 2, 0, -0.25, w / 2, 0.45, 0.45);
+  collider(p, -w / 2, 0, -0.45, w / 2, 0.9, -0.25);
   ctx.slots.push({ pos: p.at(-w * 0.25, 0.45, 0.1), room: ctx.room, kind: 'surface' });
 }
 
@@ -167,7 +169,8 @@ export function shelf(ctx, x, y, z, rot = 0, w = 1.2, h = 1.9, mat = 'darkWood',
       }
     }
   }
-  collider(p, -w / 2, 0, -d / 2, w / 2, h, d / 2);
+  // Offenes Regal: blockiert die Bewegung, aber nicht die Sicht auf abgelegte Dinge
+  p.box(null, -w / 2, 0, -d / 2, w / 2, h, d / 2, true, 'noblock');
   ctx.slots.push({ pos: p.at(w * 0.25, 0.08 + (h - 0.08) / 4 * 2 + 0.03, 0.08), room, kind: 'shelf' });
 }
 

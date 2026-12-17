@@ -270,7 +270,7 @@ export function buildHouse(scene, materials) {
     b.box('exterior', tx, 6.5, tz - 1.8, tx + 0.15, 6.7, tz, false);
   }
   // Veranda vor der Haustür
-  b.box('planks', 6.5, -0.2, -2.2, 9.5, 0, -0.1, false);
+  b.box('planks', 6.5, -0.2, -2.2, 9.5, 0, -0.1, true);
 
   /* ---------- Lampenfassungen (Strom kommt in Phase 2) ---------- */
   const lampSpots = [];

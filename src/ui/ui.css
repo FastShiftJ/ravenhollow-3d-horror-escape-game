@@ -168,3 +168,47 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .hud-fps { position: absolute; right: 14px; top: 10px; font: 600 0.72rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-faint); }
 
 .toast { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); padding: 12px 20px; border-radius: 14px; z-index: 50; font-size: 0.9rem; animation: rise 0.4s var(--ease); }
+
+/* ---------- Hotbar & Inventar ---------- */
+.hotbar { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; gap: 6px; padding: 7px; border-radius: 18px; }
+.slot { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.04); border: 1px solid transparent; color: var(--text-dim); position: relative; transition: border-color 0.2s, background 0.2s, transform 0.2s var(--ease); }
+.slot svg { width: 26px; height: 26px; }
+.slot.filled { color: var(--text); }
+.slot.sel { border-color: var(--accent); background: var(--accent-soft); transform: translateY(-2px); }
+.slot .num { position: absolute; top: 3px; left: 6px; font-size: 0.6rem; color: var(--text-faint); }
+.hotbar-label { position: absolute; left: 50%; bottom: 88px; transform: translateX(-50%); font-size: 0.82rem; color: var(--text-dim); text-shadow: 0 1px 6px #000; transition: opacity 0.4s; }
+.inventory { position: absolute; right: 22px; top: 50%; transform: translateY(-50%); width: 320px; border-radius: 20px; padding: 18px; animation: rise 0.3s var(--ease); }
+.inv-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.inv-row { display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 12px; border: 1px solid transparent; }
+.inv-row.sel { border-color: rgba(255, 122, 26, 0.5); background: var(--accent-soft); }
+.inv-row svg { width: 26px; height: 26px; flex: none; color: var(--text); }
+.inv-row b { display: block; font-size: 0.88rem; }
+.inv-row span { font-size: 0.76rem; color: var(--text-dim); line-height: 1.35; }
+.inv-row.empty { color: var(--text-faint); font-size: 0.8rem; }
+
+/* ---------- Hinweis / Tastenfeld / Ende ---------- */
+.reader-panel { width: min(560px, 92vw); text-align: center; }
+.reader-img { margin: 14px 0; display: grid; place-items: center; }
+.reader-img canvas { max-width: 100%; max-height: 58vh; border-radius: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); }
+.reader-caption { color: var(--text-dim); margin: 0; }
+.keypad-panel { width: min(340px, 92vw); }
+.keypad-display { margin: 16px 0 6px; padding: 14px; border-radius: 12px; background: #050805; border: 1px solid rgba(80, 255, 140, 0.2); color: #5dff9a; font: 700 2rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.4em; text-align: center; text-shadow: 0 0 12px rgba(80, 255, 140, 0.6); }
+.keypad-display.err { color: #ff5d5d; border-color: rgba(255, 80, 80, 0.4); text-shadow: 0 0 12px rgba(255, 80, 80, 0.6); animation: shake 0.35s; }
+@keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+.keypad-engraving { text-align: center; font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase; color: #c9b27a; margin-bottom: 14px; }
+.keypad-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.keypad-grid button { height: 54px; border-radius: 14px; border: 1px solid var(--stroke-strong); background: rgba(255, 255, 255, 0.06); font: 600 1.2rem inherit; cursor: pointer; transition: background 0.15s, transform 0.1s; }
+.keypad-grid button:hover { background: rgba(255, 255, 255, 0.12); }
+.keypad-grid button:active { transform: scale(0.96); }
+.keypad-grid button.ok { background: var(--accent); color: #140700; border-color: transparent; }
+#end { background: radial-gradient(900px 500px at 50% 0%, rgba(255, 122, 26, 0.12), transparent 60%), rgba(0, 0, 0, 0.7); }
+.end-panel { width: min(560px, 94vw); max-height: 94vh; overflow-y: auto; }
+@media (max-width: 520px) { .end-stats { grid-template-columns: 1fr 1fr; } .stat.big { grid-column: span 2; } }
+.end-panel h2 { margin-bottom: 0.2em; }
+.end-sub { color: var(--text-dim); margin: 0 0 18px; }
+.end-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 18px; }
+.stat { padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--stroke); }
+.stat b { display: block; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 0.76rem; color: var(--text-dim); }
+.stat.big { grid-column: span 3; }
+.stat.big b { font-size: 2.4rem; color: var(--accent); }

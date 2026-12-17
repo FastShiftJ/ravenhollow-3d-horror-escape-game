@@ -10,7 +10,7 @@ export class Input {
     this.mouseDY = 0;
     this.locked = false;
     this.enabled = false; // nur im Spiel aktiv
-    this.listeners = { keydown: [], mousedown: [], wheel: [], lockchange: [] };
+    this.listeners = { keydown: [], keyup: [], mousedown: [], wheel: [], lockchange: [] };
 
     window.addEventListener('keydown', (e) => {
       // Text-Eingaben (Chat, Namensfeld) nicht abfangen
@@ -19,7 +19,10 @@ export class Input {
       if (!e.repeat) this.listeners.keydown.forEach((fn) => fn(e.code, e));
       this.keys.add(e.code);
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+      if (!isTyping(e.target)) this.listeners.keyup.forEach((fn) => fn(e.code, e));
+    });
     window.addEventListener('blur', () => this.keys.clear());
     document.addEventListener('mousemove', (e) => {
       if (!this.locked) return;
@@ -75,7 +78,7 @@ export class Input {
   }
 }
 
-const GAME_KEYS = new Set(['Tab', 'Space', 'ControlLeft', 'ControlRight', 'KeyF', 'KeyQ', 'KeyE', 'ShiftLeft', 'ArrowUp', 'ArrowDown']);
+const GAME_KEYS = new Set(['Tab', 'Space', 'ControlLeft', 'ControlRight', 'KeyF', 'KeyQ', 'KeyE', 'KeyR', 'ShiftLeft', 'ArrowUp', 'ArrowDown']);
 
 export function isTyping(el) {
   return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);

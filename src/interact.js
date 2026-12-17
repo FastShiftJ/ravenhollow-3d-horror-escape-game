@@ -6,6 +6,12 @@ import * as THREE from 'three';
 
 export const INTERACT_RANGE = 2.3;
 
+/** Ein Objekt zählt nur als sichtbar, wenn alle Eltern sichtbar sind. */
+function visibleChain(o) {
+  for (let p = o; p; p = p.parent) if (!p.visible) return false;
+  return true;
+}
+
 export class Interactor {
   constructor(camera, world) {
     this.camera = camera;
@@ -31,7 +37,7 @@ export class Interactor {
     for (const h of hits) {
       let o = h.object;
       while (o && !o.userData.interactable) o = o.parent;
-      if (!o || !o.visible) continue;
+      if (!o || !visibleChain(h.object)) continue;
       const it = o.userData.interactable;
       if (it.enabled === false) continue;
       // Sichtlinie gegen statische Geometrie prüfen (Punkt etwas Richtung Kamera)

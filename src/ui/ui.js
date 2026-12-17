@@ -4,13 +4,14 @@
  */
 import './ui.css';
 import { settings } from '../settings.js';
+import { ITEM_DEFS, INVENTORY_SLOTS } from '../items.js';
 
 const $ = (sel) => document.querySelector(sel);
 
 export const ui = {
   /** Zeigt genau einen der Haupt-Screens (oder keinen bei null). */
   showScreen(id) {
-    for (const s of ['loading', 'menu', 'pause']) $('#' + s).classList.toggle('hidden', s !== id);
+    for (const s of ['loading', 'menu', 'pause', 'end']) $('#' + s).classList.toggle('hidden', s !== id);
   },
 
   setProgress(p, label) {
@@ -67,6 +68,79 @@ export const ui = {
     this._toastT = setTimeout(() => el.classList.add('hidden'), ms);
   },
 
+  /** Hotbar + Inventarliste aus Inventar (Array von {type}|null) zeichnen. */
+  setInventory(slots, selected) {
+    const key = JSON.stringify([slots.map((x) => x?.type ?? null), selected]);
+    if (key === this._invKey) return;
+    this._invKey = key;
+    $('#hotbar').innerHTML = Array.from({ length: INVENTORY_SLOTS }, (_, i) => {
+      const it = slots[i];
+      return `<div class="slot ${it ? 'filled' : ''} ${i === selected ? 'sel' : ''}"><span class="num">${i + 1}</span>${it ? ITEM_DEFS[it.type].icon : ''}</div>`;
+    }).join('');
+    $('#inv-list').innerHTML = slots.map((it, i) => (it
+      ? `<div class="inv-row ${i === selected ? 'sel' : ''}">${ITEM_DEFS[it.type].icon}<div><b>${ITEM_DEFS[it.type].name}</b><span>${ITEM_DEFS[it.type].desc}</span></div></div>`
+      : `<div class="inv-row empty ${i === selected ? 'sel' : ''}">Slot ${i + 1} – leer</div>`)).join('');
+    const sel = slots[selected];
+    const lbl = $('#hotbar-label');
+    lbl.textContent = sel ? ITEM_DEFS[sel.type].name : '';
+  },
+
+  toggleInventory(v) {
+    const el = $('#inventory');
+    const show = v ?? el.classList.contains('hidden');
+    el.classList.toggle('hidden', !show);
+    return show;
+  },
+
+  /** Hinweis groß anzeigen (Canvas wird kopiert). */
+  openReader(title, caption, srcCanvas) {
+    $('#reader-title').textContent = title;
+    $('#reader-caption').textContent = caption;
+    const c = document.createElement('canvas');
+    c.width = srcCanvas.width; c.height = srcCanvas.height;
+    c.getContext('2d').drawImage(srcCanvas, 0, 0);
+    const box = $('#reader-img');
+    box.innerHTML = '';
+    box.appendChild(c);
+    $('#reader').classList.remove('hidden');
+  },
+  closeReader() { $('#reader').classList.add('hidden'); },
+  readerOpen() { return !$('#reader').classList.contains('hidden'); },
+
+  /** Tastenfeld; onSubmit(code) wird bei 4 Ziffern aufgerufen. */
+  openKeypad(onKey) {
+    this._keypadCode = '';
+    this._onKeypad = onKey;
+    this.updateKeypad();
+    $('#keypad').classList.remove('hidden');
+  },
+  closeKeypad() { $('#keypad').classList.add('hidden'); },
+  keypadOpen() { return !$('#keypad').classList.contains('hidden'); },
+  keypadInput(k) {
+    if (k === 'del') this._keypadCode = this._keypadCode.slice(0, -1);
+    else if (k === 'ok') { if (this._keypadCode.length === 4) this._onKeypad?.('submit', this._keypadCode); return; }
+    else if (this._keypadCode.length < 4) this._keypadCode += k;
+    this._onKeypad?.('key', k);
+    this.updateKeypad();
+  },
+  updateKeypad(err = false) {
+    const el = $('#keypad-display');
+    el.textContent = (this._keypadCode + '____').slice(0, 4);
+    el.classList.toggle('err', err);
+  },
+  keypadError() {
+    this.updateKeypad(true);
+    setTimeout(() => { this._keypadCode = ''; this.updateKeypad(); }, 700);
+  },
+
+  showEnd({ eyebrow, title, sub, stats }) {
+    $('#end-eyebrow').textContent = eyebrow;
+    $('#end-title').textContent = title;
+    $('#end-sub').textContent = sub;
+    $('#end-stats').innerHTML = stats.map((s) => `<div class="stat ${s.big ? 'big' : ''}"><b>${s.value}</b><span>${s.label}</span></div>`).join('');
+    this.showScreen('end');
+  },
+
   openSettings() { $('#settings').classList.remove('hidden'); syncSettings(); },
   closeSettings() { $('#settings').classList.add('hidden'); },
   settingsOpen() { return !$('#settings').classList.contains('hidden'); },
@@ -118,4 +192,14 @@ function initSettingsForm() {
   }));
 }
 
+function initKeypad() {
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'ok'];
+  $('#keypad-grid').innerHTML = keys.map((k) => `<button data-k="${k}" class="${k === 'ok' ? 'ok' : ''}">${k === 'del' ? '⌫' : k === 'ok' ? 'OK' : k}</button>`).join('');
+  $('#keypad-grid').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b) ui.keypadInput(b.dataset.k);
+  });
+}
+
 initSettingsForm();
+initKeypad();
