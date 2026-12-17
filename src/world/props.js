@@ -12,6 +12,7 @@
  * werden. Dann wird die prozedurale Optik nicht gebaut, sondern das Modell an
  * derselben Stelle geladen (Kollision bleibt prozedural, siehe house.js).
  */
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { placer } from './builder.js';
 
 export const PROP_MODELS = {
@@ -21,6 +22,29 @@ export const PROP_MODELS = {
 function reg(ctx, type, x, y, z, rot) {
   ctx.props.push({ type, x, y, z, rot });
   return !!PROP_MODELS[type];
+}
+
+/**
+ * Lädt die in PROP_MODELS eingetragenen GLB-Modelle an alle registrierten
+ * Möbelpositionen. Ein Modell sollte mit der Vorderseite nach +z zeigen und
+ * auf y = 0 stehen; die Drehung (rot · 90°) übernimmt diese Funktion.
+ */
+export function loadPropModels(group, props) {
+  const wanted = props.filter((p) => PROP_MODELS[p.type]);
+  if (!wanted.length) return;
+  const loader = new GLTFLoader();
+  const cache = new Map(); // URL → Promise<gltf.scene>
+  for (const p of wanted) {
+    const url = PROP_MODELS[p.type];
+    if (!cache.has(url)) cache.set(url, loader.loadAsync(url).then((res) => res.scene));
+    cache.get(url).then((scene) => {
+      const obj = scene.clone(true);
+      obj.position.set(p.x, p.y, p.z);
+      obj.rotation.y = (((p.rot % 4) + 4) % 4) * Math.PI / 2;
+      obj.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+      group.add(obj);
+    }).catch((err) => console.warn('[props] GLB konnte nicht geladen werden:', url, err));
+  }
 }
 
 /** Hilfsfunktion: unsichtbare Kollisionsbox in lokalen Koordinaten */

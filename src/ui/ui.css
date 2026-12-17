@@ -202,13 +202,60 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .keypad-grid button:active { transform: scale(0.96); }
 .keypad-grid button.ok { background: var(--accent); color: #140700; border-color: transparent; }
 #end { background: radial-gradient(900px 500px at 50% 0%, rgba(255, 122, 26, 0.12), transparent 60%), rgba(0, 0, 0, 0.7); }
-.end-panel { width: min(560px, 94vw); max-height: 94vh; overflow-y: auto; }
-@media (max-width: 520px) { .end-stats { grid-template-columns: 1fr 1fr; } .stat.big { grid-column: span 2; } }
+.end-panel { width: min(760px, 94vw); max-height: 94vh; overflow-y: auto; }
+.end-panel .stack { flex-direction: row; }
+.end-panel .stack .btn { flex: 1; }
+@media (max-width: 620px) {
+  .end-stats { grid-template-columns: 1fr 1fr !important; }
+  .stat.big { grid-column: span 2 !important; grid-row: auto !important; }
+  .end-panel .stack { flex-direction: column; }
+}
 .end-panel h2 { margin-bottom: 0.2em; }
 .end-sub { color: var(--text-dim); margin: 0 0 18px; }
-.end-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 18px; }
+.end-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 18px; }
 .stat { padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--stroke); }
 .stat b { display: block; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
 .stat span { font-size: 0.76rem; color: var(--text-dim); }
-.stat.big { grid-column: span 3; }
+.stat.big { grid-column: span 2; grid-row: span 2; display: flex; flex-direction: column; justify-content: center; }
 .stat.big b { font-size: 2.4rem; color: var(--accent); }
+
+/* ---------- Schwierigkeit (Solo-Kachel) ---------- */
+.tile-hero { cursor: default; }
+.difficulty { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-width: 420px; }
+.diff-desc { font-size: 0.82rem; color: var(--text-dim); min-height: 2.4em; }
+.tile-hero .tile-cta { border: 0; cursor: pointer; font-family: inherit; transition: transform 0.25s var(--ease), box-shadow 0.25s; }
+.tile-hero .tile-cta:hover { transform: translateY(-2px); box-shadow: 0 12px 36px rgba(255, 122, 26, 0.5); }
+
+/* ---------- Kreatur: Gefahr, Verstecke, am Boden ---------- */
+.fx-danger {
+  position: fixed; inset: 0; pointer-events: none; z-index: 3; opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 45%, rgba(90, 0, 0, 0.55) 82%, rgba(30, 0, 0, 0.9) 100%);
+  transition: opacity 0.25s linear;
+}
+.fx-hide { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+.fx-hide.wardrobe {
+  /* Durch die Lüftungsschlitze einer Schranktür spähen */
+  background:
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, 0.75) 80%),
+    repeating-linear-gradient(to bottom, rgba(6, 4, 3, 0.9) 0 6vh, rgba(6, 4, 3, 0) 6vh 10vh);
+}
+.fx-hide.bed {
+  /* Unter dem Bett: Lattenrost oben, Staub */
+  background:
+    linear-gradient(to bottom, rgba(5, 4, 3, 1) 0 30%, rgba(5, 4, 3, 0.6) 34%, rgba(0, 0, 0, 0) 40%),
+    radial-gradient(ellipse at 50% 70%, rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, 0.8) 80%);
+}
+.fx-flash { position: fixed; inset: 0; pointer-events: none; z-index: 8; background: #8a0000; opacity: 0; mix-blend-mode: screen; }
+.fx-flash.go { animation: scare 1.4s ease-out; }
+@keyframes scare { 0% { opacity: 0.85; } 12% { opacity: 0.2; } 20% { opacity: 0.7; } 100% { opacity: 0; } }
+
+.hold-progress { position: absolute; left: 50%; top: calc(50% + 26px); width: 120px; height: 4px; transform: translateX(-50%); border-radius: 4px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.hold-progress span { display: block; height: 100%; width: 0; background: var(--accent); }
+
+.downed {
+  position: absolute; left: 50%; bottom: 18%; transform: translateX(-50%); text-align: center; display: flex; flex-direction: column; gap: 8px; align-items: center;
+  font-size: 1.05rem; text-shadow: 0 2px 12px #000;
+}
+.downed .eyebrow { color: #ff5a4a; }
+.downed-bar { width: 260px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.downed-bar span { display: block; height: 100%; width: 100%; background: #ff5a4a; transition: width 0.2s linear; }

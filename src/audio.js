@@ -261,6 +261,72 @@ const SYNTHS = {
     a.noise(o, t, 0.09, { type: 'lowpass', freq: 450 + Math.random() * 200, gain: 0.5 });
     a.noise(o, t, 0.05, { freq: 1600 + Math.random() * 500, q: 2, gain: 0.12 });
   },
+  /* ----- Kreatur ----- */
+  /** Schwerer, dumpfer Schritt mit leisem Knarren der Dielen */
+  monsterStep(a, o, t) {
+    a.tone(o, t, 0.18, { freq: 70 + Math.random() * 15, freqEnd: 40, gain: 0.55 });
+    a.noise(o, t, 0.14, { type: 'lowpass', freq: 260, gain: 0.7 });
+    if (Math.random() < 0.35) a.noise(o, t + 0.05, 0.35, { type: 'bandpass', freq: 900 + Math.random() * 500, q: 12, gain: 0.12 });
+  },
+  /** Tiefes, gurgelndes Stöhnen */
+  groan(a, o, t) {
+    const dur = 1.6 + Math.random();
+    const base = 55 + Math.random() * 20;
+    a.tone(o, t, dur, { type: 'sawtooth', freq: base, freqEnd: base * 0.7, gain: 0.16, attack: 0.3 });
+    a.tone(o, t, dur, { type: 'sawtooth', freq: base * 1.51, freqEnd: base, gain: 0.07, attack: 0.4 });
+    a.noise(o, t, dur, { type: 'bandpass', freq: 420, q: 3, gain: 0.25, attack: 0.3, freqEnd: 260 });
+  },
+  /** Knurren beim Beginn der Jagd */
+  growl(a, o, t) {
+    for (let i = 0; i < 3; i++) {
+      a.tone(o, t + i * 0.02, 1.3, { type: 'sawtooth', freq: 48 + i * 23, freqEnd: 38 + i * 17, gain: 0.22, attack: 0.05 });
+    }
+    a.noise(o, t, 1.4, { type: 'bandpass', freq: 600, q: 2, gain: 0.55, attack: 0.05, freqEnd: 300 });
+  },
+  /** Hechelnder, rasselnder Atem während der Jagd */
+  breath(a, o, t) {
+    a.noise(o, t, 0.45, { type: 'bandpass', freq: 1100, q: 1.5, gain: 0.35, attack: 0.12, freqEnd: 700 });
+    a.noise(o, t + 0.5, 0.55, { type: 'bandpass', freq: 800, q: 1.5, gain: 0.3, attack: 0.15, freqEnd: 500 });
+    a.tone(o, t, 0.9, { type: 'sawtooth', freq: 62, gain: 0.06, attack: 0.1 });
+  },
+  /** Kreischen beim Fang */
+  scream(a, o, t) {
+    for (let i = 0; i < 4; i++) {
+      a.tone(o, t, 1.6, { type: 'sawtooth', freq: 380 + i * 117 + Math.random() * 40, freqEnd: 160 + i * 60, gain: 0.16, attack: 0.02 });
+    }
+    a.noise(o, t, 1.7, { type: 'bandpass', freq: 2400, q: 0.8, gain: 0.7, attack: 0.02, freqEnd: 900 });
+  },
+  /** Kreatur reißt eine Tür auf (lauter als normales Öffnen) */
+  doorBang(a, o, t) {
+    a.noise(o, t, 0.35, { type: 'lowpass', freq: 500, gain: 1.2 });
+    a.tone(o, t, 0.3, { freq: 90, freqEnd: 45, gain: 0.6 });
+    a.noise(o, t + 0.02, 0.5, { type: 'bandpass', freq: 700, q: 6, gain: 0.25, freqEnd: 400 });
+  },
+  /** Schranktür quietscht */
+  wardrobeOpen(a, o, t) {
+    a.noise(o, t, 0.7, { type: 'bandpass', freq: 1400, q: 18, gain: 0.3, attack: 0.08, freqEnd: 900 });
+    a.noise(o, t + 0.6, 0.12, { type: 'lowpass', freq: 600, gain: 0.4 });
+  },
+  /** Rascheln unter dem Bett */
+  bedCheck(a, o, t) {
+    a.noise(o, t, 0.5, { type: 'bandpass', freq: 2500, q: 0.7, gain: 0.25, attack: 0.05 });
+    a.noise(o, t + 0.3, 0.25, { type: 'lowpass', freq: 400, gain: 0.3 });
+  },
+  /** Herzschlag (nicht räumlich): Doppelschlag „lub-dub“ */
+  heartbeat(a, o, t) {
+    a.tone(o, t, 0.16, { freq: 58, freqEnd: 40, gain: 0.9, attack: 0.01 });
+    a.tone(o, t + 0.2, 0.14, { freq: 52, freqEnd: 38, gain: 0.6, attack: 0.01 });
+  },
+  /** Schreck-Akzent, wenn die Jagd auf dich beginnt */
+  stinger(a, o, t) {
+    for (const f of [110, 116.5, 155.6, 233]) a.tone(o, t, 2.2, { type: 'sawtooth', freq: f, gain: 0.07, attack: 0.02 });
+    a.noise(o, t, 1.2, { type: 'highpass', freq: 3000, gain: 0.2, attack: 0.01 });
+  },
+  /** Wiederbelebt */
+  revive(a, o, t) {
+    a.tone(o, t, 0.5, { freq: 330, freqEnd: 495, gain: 0.15 });
+    a.tone(o, t + 0.12, 0.6, { freq: 495, gain: 0.1 });
+  },
   /** Schiefe, verstimmte Spieluhr-Melodie (ca. 14 s) */
   musicbox(a, o, t) {
     const melody = [76, 79, 83, 81, 79, 76, 74, 76, 79, 76, 72, 71, 72, 74, 76, 0, 76, 79, 83, 84, 83, 79, 76, 74, 72, 74, 76, 0];

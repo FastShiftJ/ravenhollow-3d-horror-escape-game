@@ -19,11 +19,16 @@
  *     → Bolzenschneider im Heizungsraum
  *  8. Haustür: Bretter (Brecheisen) · Ketten (Bolzenschneider) · Schloss (Schlüssel)
  *     → Flucht, Endbildschirm mit Zeit und Statistik
+ *
+ * Außerdem verwaltet die Simulation die Kreatur (monster.js), Verstecke,
+ * gefangene Spieler („am Boden“, Wiederbeleben, Zuschauer) und das Rundenende.
  */
 import { createRng } from './util/rng.js';
-import { DIFFICULTY, FUSES_NEEDED, MUSICBOX_DURATION } from './config.js';
+import { DIFFICULTY, FUSES_NEEDED, MUSICBOX_DURATION, REVIVE_TIME } from './config.js';
 import { ITEM_DEFS, INVENTORY_SLOTS } from './items.js';
 import { DOOR_DEFS } from './world/house.js';
+import { buildNav } from './world/nav.js';
+import { MonsterAI } from './monster.js';
 
 /** Räume, in denen Gegenstände vor dem Strom erreichbar sein müssen */
 const EARLY_ROOMS = ['living', 'study', 'hall', 'dining', 'kitchen', 'kids', 'bedroom', 'upperhall', 'bath', 'sewing'];
@@ -132,7 +137,17 @@ function addPlayerState(state, pid) {
   state.inventories[pid] = Array(INVENTORY_SLOTS).fill(null);
   state.players[pid] = {
     escaped: false, pickups: 0, batteriesUsed: 0, distance: 0,
+    // Kreatur-Mechanik
+    pose: null, // { p:[x,y,z] Füße, cam:[x,y,z], yaw, pitch, n: Geräusch 0..1, f: Lampe an, c: geduckt }
+    hide: null, // Index des Verstecks oder null
+    down: false, downT: 0, reviveT: 0, reviver: null, dead: false,
+    caught: 0, hides: 0, chased: 0,
   };
+}
+
+/** Steht der Spieler noch (nicht gefangen, nicht entkommen, nicht ausgestiegen)? */
+export function isActive(p) {
+  return !!p && !p.left && !p.escaped && !p.down && !p.dead;
 }
 
 /** Prüft, ob ein Gegenstand gerade sichtbar/greifbar ist (Container offen?). */
@@ -157,7 +172,9 @@ export function teamHasType(state, type) {
 /**
  * Die autoritative Simulation. emit(event) wird für Folgeereignisse aufgerufen:
  *  { type:'sound', name, pos:[x,y,z] }  – Geräusch für alle
- *  { type:'noise', pos, loud }          – Geräusch, das die Kreatur hört (Phase 3)
+ *  { type:'noise', pos, loud }          – Geräusch, das die Kreatur hört
+ *  { type:'chase', pid }                – Kreatur beginnt eine Jagd
+ *  { type:'caught', pid, pos }          – Spieler wurde gefangen
  *  { type:'msg', to?, text }            – Meldung (to = Spieler-ID, sonst alle)
  *  { type:'battery', to }               – Spieler hat Batterie gewechselt
  *  { type:'power' }                     – Strom ist wieder da
@@ -166,13 +183,26 @@ export function teamHasType(state, type) {
 export class Simulation {
   constructor(house, emit) {
     this.house = house;
-    this.emit = emit;
     this.state = null;
+    // Geräusche gehen zusätzlich an die Kreatur
+    this.emit = (ev) => {
+      if (ev.type === 'noise') this.monster.hear(ev.pos, ev.loud, ev.pid ?? null);
+      emit(ev);
+    };
+    this.nav = buildNav(house);
+    this.monster = new MonsterAI(house, this.nav, this.emit);
   }
 
   newRound(seed, difficulty, playerIds) {
     this.state = setupRound(seed, difficulty, this.house, playerIds);
+    this.monster.reset(this.state);
     return this.state;
+  }
+
+  /** Position/Blick/Lautstärke eines Spielers (vom Client, ca. 20 Hz; solo jedes Bild). */
+  setPose(pid, pose) {
+    const p = this.state?.players[pid];
+    if (p) p.pose = pose;
   }
 
   addPlayer(pid) {
@@ -193,7 +223,12 @@ export class Simulation {
     });
     delete s.inventories[pid];
     s.flags.leverHolders = s.flags.leverHolders.filter((h) => h !== pid);
-    if (s.players[pid]) s.players[pid].left = true;
+    if (s.players[pid]) {
+      s.players[pid].left = true;
+      s.players[pid].hide = null;
+    }
+    for (const p of Object.values(s.players)) if (p.reviver === pid) p.reviver = null;
+    this.checkEnd();
   }
 
   floorY(p) {
@@ -227,6 +262,43 @@ export class Simulation {
       this.emit({ type: 'sound', name: 'grate', pos: [10, -2, 9] });
       this.emit({ type: 'noise', pos: [10, -2, 9], loud: 0.6 });
     }
+
+    this.monster.update(dt);
+    this.updateDowned(dt);
+    this.checkEnd();
+  }
+
+  /** Gefangene Spieler: Wiederbeleben durch Teammitglieder oder nach 30 s Zuschauer. */
+  updateDowned(dt) {
+    const s = this.state;
+    for (const [pid, p] of Object.entries(s.players)) {
+      if (!p.down) continue;
+      const r = p.reviver ? s.players[p.reviver] : null;
+      const near = r && isActive(r) && r.pose && p.pose
+        && Math.hypot(r.pose.p[0] - p.pose.p[0], r.pose.p[2] - p.pose.p[2]) < 2.0
+        && Math.abs(r.pose.p[1] - p.pose.p[1]) < 1.2;
+      if (near) {
+        p.reviveT += dt;
+        if (p.reviveT >= REVIVE_TIME) {
+          p.down = false;
+          p.reviveT = 0;
+          p.reviver = null;
+          this.emit({ type: 'sound', name: 'revive', pos: p.pose.p });
+          this.emit({ type: 'msg', to: pid, text: 'Jemand zieht dich hoch. Weiter!' });
+          this.emit({ type: 'revived', pid });
+        }
+        continue;
+      }
+      p.reviver = null;
+      p.reviveT = Math.max(0, p.reviveT - dt * 2);
+      p.downT -= dt;
+      if (p.downT <= 0) {
+        p.down = false;
+        p.dead = true;
+        this.emit({ type: 'msg', to: pid, text: 'Zu spät. Du siehst nur noch zu.' });
+        this.emit({ type: 'died', pid });
+      }
+    }
   }
 
   /** Inventar-Helfer */
@@ -254,6 +326,11 @@ export class Simulation {
   handle(pid, a) {
     const s = this.state;
     if (!s || s.flags.ended || !s.inventories[pid]) return { ok: false };
+    const me = s.players[pid];
+    // Gefangene und Zuschauer können nichts mehr tun
+    if (!isActive(me) && a.type !== 'stats') return { ok: false };
+    // Im Versteck nur verlassen, Batterie wechseln oder ablegen erlaubt
+    if (me.hide != null && !['unhide', 'battery', 'stats'].includes(a.type)) return { ok: false, msg: 'Erst das Versteck verlassen.' };
     const f = s.flags;
     const say = (text, ok = false) => ({ ok, msg: text });
     switch (a.type) {
@@ -441,6 +518,33 @@ export class Simulation {
         this.checkEnd();
         return { ok: true };
       }
+      case 'hide': {
+        const h = this.house.hides[a.idx];
+        if (!h) return { ok: false };
+        const taken = Object.entries(s.players).some(([id, p]) => id !== pid && p.hide === a.idx && !p.left);
+        if (taken) return say('Hier ist schon jemand.');
+        if (me.pose && Math.hypot(me.pose.p[0] - h.exit.x, me.pose.p[2] - h.exit.z) > 2.6) return { ok: false };
+        me.hide = a.idx;
+        me.hides++;
+        this.emit({ type: 'sound', name: h.type === 'wardrobe' ? 'wardrobeOpen' : 'bedCheck', pos: h.inside.toArray() });
+        this.emit({ type: 'noise', pos: h.inside.toArray(), loud: 0.2 });
+        return { ok: true };
+      }
+      case 'unhide': {
+        if (me.hide == null) return { ok: false };
+        const h = this.house.hides[me.hide];
+        me.hide = null;
+        this.emit({ type: 'sound', name: h.type === 'wardrobe' ? 'wardrobeOpen' : 'bedCheck', pos: h.inside.toArray() });
+        this.emit({ type: 'noise', pos: h.inside.toArray(), loud: 0.2 });
+        return { ok: true, exit: h.exit.toArray() };
+      }
+      case 'revive': {
+        const t = s.players[a.target];
+        if (!t || !t.down) return { ok: false };
+        if (a.on) t.reviver = pid;
+        else if (t.reviver === pid) t.reviver = null;
+        return { ok: true };
+      }
       case 'stats': {
         // Client meldet seine zurückgelegte Strecke (nur Statistik)
         if (Number.isFinite(a.distance)) s.players[pid].distance = a.distance;
@@ -451,15 +555,18 @@ export class Simulation {
     }
   }
 
-  /** Runde endet, wenn alle aktiven Spieler entkommen sind. */
+  /**
+   * Runde endet, sobald niemand mehr im Haus steht: alle entkommen, gefangen
+   * oder Zuschauer. Ergebnis „escaped“, wenn mindestens einer entkommen ist.
+   */
   checkEnd() {
     const s = this.state;
-    const active = Object.entries(s.players).filter(([, p]) => !p.left);
-    if (active.length && active.every(([, p]) => p.escaped)) {
-      s.flags.ended = true;
-      s.flags.result = 'escaped';
-      this.emit({ type: 'end', result: 'escaped' });
-    }
+    if (!s || s.flags.ended) return;
+    const present = Object.values(s.players).filter((p) => !p.left);
+    if (!present.length || present.some(isActive)) return;
+    s.flags.ended = true;
+    s.flags.result = present.some((p) => p.escaped) ? 'escaped' : 'caught';
+    this.emit({ type: 'end', result: s.flags.result });
   }
 }
 
@@ -468,6 +575,14 @@ export class Simulation {
  */
 export function objectiveFor(state, pid) {
   const f = state.flags;
+  const me = state.players[pid];
+  if (me?.down) {
+    return Object.keys(state.players).length > 1
+      ? 'Du liegst am Boden. Nur ein Mitspieler kann dir jetzt noch helfen.'
+      : 'Der Hausherr hat dich erwischt.';
+  }
+  if (me?.dead) return 'Zuschauer – hoffe, dass die anderen es schaffen.';
+  if (me?.hide != null) return 'Versteckt. Warte, bis die Schritte verklingen.';
   const count = (type) => Object.values(state.items).filter((i) => i.type === type).length;
   if (!holdsType(state, pid, 'flashlight') && !state.players[pid]?.escaped) {
     const lying = Object.values(state.items).some((i) => i.type === 'flashlight' && !i.holder);

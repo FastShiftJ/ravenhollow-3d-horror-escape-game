@@ -6,6 +6,8 @@
  * Spiellogik: Die autoritative Simulation (puzzles.js) läuft beim Host –
  * im Solo-Modus also hier im Browser. Alle Aktionen gehen über request(),
  * damit Phase 4 (Multiplayer) sie nur noch über das Netzwerk umleiten muss.
+ * Die Kreatur (monster.js) lebt in der Simulation; hier wird sie nur
+ * dargestellt (MonsterView) und ihr Zustand in Bild und Ton übersetzt.
  */
 import '@fontsource-variable/inter';
 import * as THREE from 'three';
@@ -20,8 +22,9 @@ import { Player } from './player.js';
 import { Flashlight } from './flashlight.js';
 import { Interactor } from './interact.js';
 import { ItemView, INVENTORY_SLOTS } from './items.js';
-import { Simulation, objectiveFor, holdsType } from './puzzles.js';
-import { DIFFICULTY } from './config.js';
+import { Simulation, objectiveFor, holdsType, isActive } from './puzzles.js';
+import { MonsterView } from './monster.js';
+import { DIFFICULTY, DOWN_TIME, REVIVE_TIME } from './config.js';
 import { audio } from './audio.js';
 import { randomSeed } from './util/rng.js';
 
@@ -44,7 +47,10 @@ class Game {
     this.selected = 0;
     this.modal = null; // 'reader' | 'keypad' | null
     this.time = 0;
-    this.difficulty = 'normal';
+    this.difficulty = settings.get().difficulty;
+    this.heartT = 0;
+    this.scareT = 0; // läuft nach dem Fang (Kamera auf die Kreatur)
+    this.reviving = null; // Spieler-ID, die gerade wiederbelebt wird
   }
 
   async init() {
@@ -95,7 +101,10 @@ class Game {
     for (const it of this.house.interactables) this.interactor.add(it.mesh);
     this.fixtures = new Fixtures(this.scene, this.house, materials, this.interactor);
     this.items = new ItemView(this.scene, materials, this.interactor);
+    ui.setProgress(0.88, 'Der Hausherr erwacht …');
+    await tick();
     this.sim = new Simulation(this.house, (ev) => this.onSimEvent(ev));
+    this.monster = new MonsterView(this.scene);
 
     this.touch = new TouchControls(this.input, {
       onPause: () => this.pause(),
@@ -169,7 +178,15 @@ class Game {
     this.flashlight.battery = 1;
     this.flashlight.on = false;
     this.flashlight.drain = DIFFICULTY[this.difficulty].drain;
+    this.flashlight.flicker = 0;
     this.leverHeld = false;
+    this.reviving = null;
+    this.scareT = 0;
+    this.monster.initialized = false;
+    ui.setDanger(0);
+    ui.setHideOverlay(null);
+    ui.setDowned(null);
+    ui.setHoldProgress(null);
   }
 
   /** Spielzustand → Szene (Türen, Gegenstände, Rätsel-Objekte). */
@@ -185,6 +202,7 @@ class Game {
     if (h.open !== gs.flags.hatchOpen) h.setOpen(gs.flags.hatchOpen);
     this.fixtures.sync(gs, dt, this.time);
     this.items.sync(gs, (item) => this.itemPosition(item));
+    this.monster.update(dt, gs.monster, this.camera, this.house.world);
   }
 
   /** Wo liegt ein Gegenstand gerade? (null = unsichtbar/in Container) */
@@ -216,10 +234,39 @@ class Game {
       case 'msg': ui.message(ev.text, 3600); break;
       case 'battery': this.flashlight.addBattery(1); break;
       case 'power': audio.play('power'); break;
-      case 'end': setTimeout(() => this.showEnd(ev.result), 900); break;
-      default: break; // 'noise' wird ab Phase 3 von der Kreatur ausgewertet
+      case 'chase': if (ev.pid === this.pid) audio.play('stinger'); break;
+      case 'caught':
+        if (ev.pid === this.pid) {
+          // Schreckmoment: Kamera reißt zur Kreatur herum
+          this.scareT = 1.6;
+          this.flashlight.flicker = 1;
+          ui.scare();
+          ui.closeReader(); ui.closeKeypad(); this.modal = null;
+          this.releaseLever();
+        } else {
+          ui.message('Ein Schrei hallt durchs Haus. Jemand wurde erwischt!', 4000);
+        }
+        break;
+      case 'end': {
+        const delay = ev.result === 'caught' || this.scareT > 0 ? 2600 : 900;
+        setTimeout(() => { if (this.state === 'playing' || this.state === 'paused') this.showEnd(ev.result); }, delay);
+        break;
+      }
+      default: break; // 'noise' wertet die Kreatur in der Simulation aus
     }
   }
+
+  /** Aktuelle Pose des lokalen Spielers für die Simulation (Sicht/Gehör der Kreatur). */
+  pose() {
+    const p = this.player, c = this.camera.position;
+    const r = (v) => Math.round(v * 100) / 100;
+    return {
+      p: [r(p.pos.x), r(p.pos.y), r(p.pos.z)], cam: [r(c.x), r(c.y), r(c.z)],
+      yaw: r(p.yaw), pitch: r(p.pitch), n: r(p.noise), f: this.flashlight.on, c: p.crouching,
+    };
+  }
+
+  me() { return this.gs.players[this.pid]; }
 
   inventory() {
     return (this.gs.inventories[this.pid] ?? []).map((id) => (id ? this.gs.items[id] : null));
@@ -242,6 +289,7 @@ class Game {
 
   startSolo() {
     audio.init();
+    this.difficulty = settings.get().difficulty;
     this.newRound();
     const spawn = this.house.spawnPoints[0];
     this.player.spawn(spawn, -Math.PI * 0.25);
@@ -252,6 +300,9 @@ class Game {
     ui.message(this.input.touchMode
       ? 'Du wachst im Wohnzimmer auf. Links bewegen, rechts wischen zum Umsehen.'
       : 'Du wachst im Wohnzimmer auf. Es ist stockdunkel.', 5000);
+    setTimeout(() => {
+      if (this.state === 'playing') ui.message('Sei leise. Etwas lebt in diesem Haus.', 4500);
+    }, 5200);
     this.input.lock();
     this.canvas.focus();
   }
@@ -277,21 +328,39 @@ class Game {
     this.state = 'ended';
     this.input.enabled = false;
     this.input.unlock();
+    this.touch.show(false);
     ui.showHud(false);
+    ui.setDanger(0);
+    ui.setHideOverlay(null);
     const gs = this.gs;
     const me = gs.players[this.pid];
     const t = me.escapeTime ?? gs.time;
     const mm = Math.floor(t / 60), ss = String(Math.floor(t % 60)).padStart(2, '0');
-    const escaped = result === 'escaped';
+    const iEscaped = !!me.escaped;
+    const solo = Object.keys(gs.players).length === 1;
+    let eyebrow, title, sub;
+    if (iEscaped) {
+      eyebrow = 'Entkommen';
+      title = 'Du bist entkommen.';
+      sub = 'Hinter dir fällt die Tür ins Schloss. Ravenhollow schweigt.';
+    } else if (result === 'escaped') {
+      eyebrow = 'Teilweise entkommen';
+      title = 'Deine Freunde sind draußen.';
+      sub = 'Du nicht. Das Haus behält, was es fangen kann.';
+    } else {
+      eyebrow = 'Game Over';
+      title = solo ? 'Der Hausherr hat dich gefunden.' : 'Der Hausherr hat euch alle gefunden.';
+      sub = 'Niemand hat das Haus verlassen.';
+    }
     ui.showEnd({
-      eyebrow: escaped ? 'Entkommen' : 'Game Over',
-      title: escaped ? 'Du bist entkommen.' : 'Das Haus behält dich.',
-      sub: escaped ? 'Hinter dir fällt die Tür ins Schloss. Ravenhollow schweigt.' : 'Niemand hat das Haus verlassen.',
+      eyebrow, title, sub,
       stats: [
         { value: `${mm}:${ss}`, label: 'Zeit', big: true },
         { value: me.pickups, label: 'Gegenstände aufgehoben' },
         { value: me.batteriesUsed, label: 'Batterien verbraucht' },
         { value: `${Math.round(this.distance)} m`, label: 'Zurückgelegt' },
+        { value: me.chased ?? 0, label: 'Verfolgt worden' },
+        { value: me.hides ?? 0, label: 'Versteckt' },
         { value: gs.stats.safeAttempts, label: 'Tresor-Versuche' },
         { value: DIFFICULTY[gs.difficulty].name, label: 'Schwierigkeit' },
         { value: gs.code, label: 'Tresorcode dieser Runde' },
@@ -316,6 +385,8 @@ class Game {
         else if (code === 'Escape') this.closeModal();
         return;
       }
+      // Gefangen oder Zuschauer: nur noch das Inventar ansehen
+      if (!isActive(this.me()) && code !== 'Tab') return;
       if (code === 'KeyF') {
         if (!this.flashlight.has) ui.message('Du hast keine Taschenlampe.');
         else {
@@ -324,14 +395,19 @@ class Game {
           if (this.flashlight.battery <= 0) ui.message('Die Batterie ist leer. [R] wechselt die Batterie.');
         }
       }
-      if (code === 'KeyE') this.interact();
+      if (code === 'KeyE') {
+        const me = this.me();
+        if (me.hide != null) this.leaveHide();
+        else if (this.reviveCandidate()) this.startRevive();
+        else if (isActive(me)) this.interact();
+      }
       if (code === 'KeyR') this.request({ type: 'battery', pos: this.feet() });
       if (code === 'KeyQ') this.dropSelected();
       if (code === 'Tab') ui.toggleInventory();
       if (/^Digit[1-6]$/.test(code)) this.selected = Number(code.slice(-1)) - 1;
     });
     this.input.on('keyup', (code) => {
-      if (code === 'KeyE') this.releaseLever();
+      if (code === 'KeyE') { this.releaseLever(); this.stopRevive(); }
     });
     this.input.on('wheel', (dir) => {
       if (this.state !== 'playing' || this.modal) return;
@@ -406,6 +482,74 @@ class Game {
     this.request({ type: 'drop', slot: this.selected, pos: [p.x + f.x * d, p.y + 0.4, p.z + f.z * d], yaw: this.player.yaw });
   }
 
+  /* ---------- Verstecke ---------- */
+
+  enterHide(idx) {
+    const res = this.request({ type: 'hide', idx });
+    if (!res.ok) return;
+    const h = this.house.hides[idx];
+    const dir = h.exit.clone().sub(h.inside).setY(0).normalize();
+    this.hideView = { idx, base: Math.atan2(dir.x, dir.z) + Math.PI, dir, h };
+    this.player.yaw = this.hideView.base;
+    this.player.pitch = 0;
+    this.flashlight.on = false; // Licht aus – es würde dich verraten
+    ui.message(h.type === 'wardrobe'
+      ? 'Du ziehst die Schranktür hinter dir zu. Halt den Atem an.'
+      : 'Du kriechst unter das Bett. Staub. Stille.', 3200);
+  }
+
+  leaveHide() {
+    const res = this.request({ type: 'unhide' });
+    if (res.ok && res.exit) {
+      this.player.spawn(new THREE.Vector3(...res.exit), this.player.yaw);
+    }
+    this.hideView = null;
+  }
+
+  /** Kamera im Versteck: durch die Schranktür / unter dem Bett hervor. */
+  applyHideCamera() {
+    const v = this.hideView;
+    const p = this.player;
+    let rel = p.yaw - v.base;
+    rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+    const wardrobe = v.h.type === 'wardrobe';
+    rel = Math.max(-1.0, Math.min(1.0, rel));
+    p.yaw = v.base + rel;
+    p.pitch = Math.max(wardrobe ? -0.45 : -0.12, Math.min(wardrobe ? 0.35 : 0.25, p.pitch));
+    const reach = wardrobe ? 0.34 : v.h.inside.distanceTo(v.h.exit) - 0.62;
+    this.camera.position.copy(v.h.inside).addScaledVector(v.dir, reach);
+    this.camera.position.y = v.h.inside.y + (wardrobe ? 1.55 : 0.2);
+    this.camera.rotation.set(p.pitch, p.yaw, 0, 'YXZ');
+  }
+
+  /* ---------- Wiederbeleben (Multiplayer) ---------- */
+
+  /** Nächster gefangener Mitspieler in Reichweite. */
+  reviveCandidate() {
+    const me = this.me();
+    if (!isActive(me) || !me.pose) return null;
+    let best = null, bestD = 1.8;
+    for (const [pid, p] of Object.entries(this.gs.players)) {
+      if (pid === this.pid || !p.down || !p.pose) continue;
+      const d = Math.hypot(p.pose.p[0] - this.player.pos.x, p.pose.p[2] - this.player.pos.z);
+      if (d < bestD && Math.abs(p.pose.p[1] - this.player.pos.y) < 1.2) { best = pid; bestD = d; }
+    }
+    return best;
+  }
+
+  startRevive() {
+    const target = this.reviveCandidate();
+    if (!target) return;
+    this.reviving = target;
+    this.request({ type: 'revive', target, on: true });
+  }
+
+  stopRevive() {
+    if (!this.reviving) return;
+    this.request({ type: 'revive', target: this.reviving, on: false });
+    this.reviving = null;
+  }
+
   releaseLever() {
     if (this.leverHeld) {
       this.leverHeld = false;
@@ -432,6 +576,7 @@ class Game {
       case 'item':
         this.request({ type: 'pickup', itemId: it.id, prefer: this.selected, pos: this.feet() });
         break;
+      case 'hide': this.enterHide(it.id); break;
       case 'door':
         if (it.def.grate) { ui.message('Das Gitter bewegt sich keinen Millimeter. Irgendwo muss ein Mechanismus sein.'); break; }
         this.request({ type: 'door', id: it.id, pos, running: this.player.sprinting });
@@ -484,7 +629,10 @@ class Game {
 
     if (this.state === 'playing' || this.state === 'paused') {
       // Die Welt läuft weiter (im Multiplayer wird ohnehin nicht pausiert)
-      if (this.state === 'playing') this.sim.update(dt);
+      if (this.state === 'playing') {
+        this.sim.setPose(this.pid, this.pose());
+        this.sim.update(dt);
+      }
     }
     for (const d of this.house.doors) d.update(dt);
     this.house.hatch.update(dt);
@@ -492,12 +640,21 @@ class Game {
 
     this.touch.show(this.input.touchMode && this.state === 'playing' && this.modal !== 'keypad');
     if (this.state === 'playing') {
-      this.player.frozen = !!this.modal;
+      const me = this.me();
+      // Versteck vom Host beendet (z. B. herausgezogen)?
+      if (this.hideView && me.hide == null) this.hideView = null;
+      this.player.frozen = !!this.modal || !isActive(me) || me.hide != null || this.scareT > 0;
       this.player.update(dt, this.input, this.house.world, s);
+      if (this.hideView) this.applyHideCamera();
+      else if (this.scareT > 0) this.applyScareCamera(dt);
+      else if (me.down) this.applyDownedCamera();
+      else if (me.dead) this.applySpectatorCamera();
       this.distance += this.player.speedNow * dt;
       // Hebel nur halten, solange man daneben steht
       if (this.leverHeld && this.player.pos.distanceTo(this.fixtures.leverPos) > 2.2) this.releaseLever();
+      if (this.reviving && this.reviveCandidate() !== this.reviving) this.stopRevive();
       this.updateHud();
+      this.updateDanger(dt);
       this.checkEscape();
     } else if (this.state === 'menu') {
       this.updateMenuCamera(dt);
@@ -519,13 +676,91 @@ class Game {
     }
   }
 
+  /** Kamera reißt nach dem Fang zum Gesicht der Kreatur herum. */
+  applyScareCamera(dt) {
+    this.scareT -= dt;
+    const head = this.monster.rig.head.getWorldPosition(new THREE.Vector3());
+    const c = this.camera.position;
+    const dx = head.x - c.x, dy = head.y - c.y, dz = head.z - c.z;
+    const yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(dy, Math.hypot(dx, dz));
+    const k = 1 - Math.exp(-dt * 14);
+    let d = yaw - this.player.yaw;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    this.player.yaw += d * k;
+    this.player.pitch += (pitch - this.player.pitch) * k;
+    const shake = Math.max(0, this.scareT) * 0.03;
+    this.camera.rotation.set(this.player.pitch + (Math.random() - 0.5) * shake, this.player.yaw + (Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake, 'YXZ');
+    if (this.scareT <= 0) this.flashlight.flicker = 0;
+  }
+
+  /** Am Boden: Blick knapp über dem Fußboden, leicht gekippt. */
+  applyDownedCamera() {
+    const p = this.player;
+    p.pitch = Math.max(-0.3, Math.min(0.6, p.pitch));
+    this.camera.position.set(p.pos.x, p.pos.y + 0.28, p.pos.z);
+    this.camera.rotation.set(p.pitch, p.yaw, 0.45, 'YXZ');
+  }
+
+  /** Zuschauer: folgt einem Mitspieler, der noch steht. */
+  applySpectatorCamera() {
+    const others = Object.entries(this.gs.players).filter(([pid, p]) => pid !== this.pid && isActive(p) && p.pose);
+    if (!others.length) return;
+    const [, p] = others[Math.floor(this.time / 12) % others.length];
+    this.camera.position.set(...p.pose.cam);
+    this.camera.rotation.set(p.pose.pitch, p.pose.yaw, 0, 'YXZ');
+  }
+
+  /** Nähe der Kreatur → roter Rand, Herzschlag, flackernde Lampe. */
+  updateDanger(dt) {
+    const m = this.gs.monster;
+    if (!m) return;
+    const me = this.me();
+    const c = this.camera.position;
+    const d = Math.hypot(m.pos[0] - c.x, m.pos[1] + 1.2 - c.y, m.pos[2] - c.z);
+    const hunted = m.mode === 'chase' && m.target === this.pid;
+    let danger = Math.max(0, Math.min(1, (10 - d) / 8));
+    if (m.mode === 'dormant') danger *= 0.5;
+    if (hunted) danger = Math.max(danger, 0.75);
+    if (!isActive(me) && !me.down) danger = 0;
+    ui.setDanger(danger * 0.85);
+    if (this.scareT <= 0) this.flashlight.flicker = Math.max(0, Math.min(1, (6 - d) / 4)) * (m.mode === 'dormant' ? 0.4 : 1);
+    // Herzschlag: schneller und lauter, je näher sie ist
+    if (danger > 0.12) {
+      this.heartT -= dt;
+      if (this.heartT <= 0) {
+        this.heartT = 1.15 - danger * 0.75;
+        audio.play('heartbeat', null, 0.35 + danger * 0.65);
+      }
+    } else {
+      this.heartT = 0;
+    }
+  }
+
   updateHud() {
     const gs = this.gs;
     // Taschenlampe nur nutzbar, wenn man sie trägt
     this.flashlight.has = holdsType(gs, this.pid, 'flashlight');
     if (!this.flashlight.has) this.flashlight.on = false;
-    const it = this.modal ? null : this.interactor.update();
-    ui.setHint(it ? this.labelFor(it) : '');
+    const me = gs.players[this.pid];
+    const reviveFor = this.reviveCandidate();
+    const it = this.modal || !isActive(me) || me.hide != null || reviveFor ? null : this.interactor.update();
+    if (me.hide != null) ui.setHint('Versteck verlassen');
+    else if (reviveFor) ui.setHint(this.reviving ? 'Wiederbeleben …' : 'Gedrückt halten: Wiederbeleben');
+    else ui.setHint(it ? this.labelFor(it) : '');
+    ui.setHideOverlay(this.hideView ? this.hideView.h.type : null);
+    ui.setHoldProgress(this.reviving ? (gs.players[this.reviving]?.reviveT ?? 0) / REVIVE_TIME : null);
+    if (me.down) {
+      const solo = Object.keys(gs.players).length === 1;
+      ui.setDowned(solo
+        ? { title: 'Erwischt', text: 'Der Hausherr hat dich gefunden.', frac: null }
+        : me.reviver
+          ? { title: 'Am Boden', text: 'Du wirst wiederbelebt …', frac: me.reviveT / REVIVE_TIME }
+          : { title: 'Am Boden', text: `Ein Mitspieler kann dich noch ${Math.ceil(me.downT)} s lang wiederbeleben.`, frac: me.downT / DOWN_TIME });
+    } else if (me.dead) {
+      ui.setDowned({ title: 'Zuschauer', text: 'Du siehst deinen Mitspielern zu.', frac: null });
+    } else {
+      ui.setDowned(null);
+    }
     ui.setBattery(this.flashlight.battery, this.flashlight.has && this.flashlight.on);
     ui.setStamina(this.player.stamina);
     ui.setInventory(this.inventory(), this.selected);

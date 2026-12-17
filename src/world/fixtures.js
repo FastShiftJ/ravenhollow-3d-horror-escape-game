@@ -179,6 +179,7 @@ export class Fixtures {
     this.buildFrontBarricade();
     this.buildHatchBoards();
     this.buildLamps();
+    this.buildHides();
     this.power = 0;
   }
 
@@ -219,6 +220,28 @@ export class Fixtures {
       });
       this.drawers.push({ root, slide, def: d, amount: 0, data });
     });
+  }
+
+  /* --- Verstecke: unsichtbare Trefferflächen an Schranktür bzw. Bettkante --- */
+  buildHides() {
+    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+    for (const h of this.house.hides) {
+      const dir = new THREE.Vector3().subVectors(h.exit, h.inside).setY(0).normalize();
+      const reach = h.inside.distanceTo(h.exit) - 0.5; // Abstand Mitte → Vorderkante
+      const wardrobe = h.type === 'wardrobe';
+      // Schrank: Fläche vor der Tür · Bett: ganzes Bett (Gegenstände darauf liegen höher und werden zuerst getroffen)
+      const geo = wardrobe ? new THREE.BoxGeometry(1.15, 1.9, 0.06) : new THREE.BoxGeometry(2.0, 0.66, reach * 2 + 0.04);
+      const m = new THREE.Mesh(geo, hitMat);
+      m.position.copy(h.inside);
+      if (wardrobe) m.position.addScaledVector(dir, reach + 0.03);
+      m.position.y = h.inside.y + (wardrobe ? 1.05 : 0.33);
+      m.rotation.y = Math.atan2(dir.x, dir.z);
+      this.group.add(m);
+      this.interactive(m, {
+        kind: 'hide', id: h.idx,
+        label: (s) => (Object.values(s.players).some((p) => p.hide === h.idx && !p.left) ? 'Besetzt' : h.label),
+      });
+    }
   }
 
   /** Weltposition für einen Gegenstand in Schublade idx (null = nicht sichtbar). */

@@ -34,7 +34,18 @@
       <p class="hint-small"><kbd>1</kbd>–<kbd>6</kbd> / Mausrad auswählen · <kbd>Q</kbd> ablegen · <kbd>R</kbd> Batterie wechseln · <kbd>Tab</kbd> schließen</p>
     </div>
     <div class="hud-fps" id="hud-fps"></div>
+    <div class="hold-progress hidden" id="hold-progress"><span id="hold-fill"></span></div>
+    <div class="downed hidden" id="downed">
+      <span class="eyebrow" id="downed-title">Am Boden</span>
+      <div id="downed-text">Warte auf Hilfe …</div>
+      <div class="downed-bar"><span id="downed-fill"></span></div>
+    </div>
   </div>
+
+  <!-- ============ Bildeffekte (Gefahr, Versteck, Schreck) ============ -->
+  <div class="fx-danger" id="fx-danger"></div>
+  <div class="fx-hide hidden" id="fx-hide"></div>
+  <div class="fx-flash" id="fx-flash"></div>
 
   <!-- ============ Ladebildschirm ============ -->
   <section id="loading" class="screen">
@@ -56,12 +67,18 @@
         <div class="subtitle">Das Haus am Ende der Straße</div>
       </header>
       <div class="bento">
-        <button class="tile tile-hero glass" data-action="solo">
+        <div class="tile tile-hero glass">
           <span class="eyebrow">Einzelspieler</span>
           <span class="tile-title">Solo spielen</span>
           <span class="tile-text">Du wachst allein im Haus auf. Finde einen Weg nach draußen – bevor er dich findet.</span>
-          <span class="tile-cta">Starten <span aria-hidden="true">→</span></span>
-        </button>
+          <div class="difficulty">
+            <div class="seg" id="difficulty" role="radiogroup" aria-label="Schwierigkeit">
+              <button data-v="easy" role="radio">Leicht</button><button data-v="normal" role="radio">Normal</button><button data-v="nightmare" role="radio">Albtraum</button>
+            </div>
+            <span class="diff-desc" id="difficulty-desc"></span>
+          </div>
+          <button class="tile-cta" data-action="solo">Starten <span aria-hidden="true">→</span></button>
+        </div>
         <button class="tile glass" data-action="create">
           <span class="eyebrow">Koop · 2–4 Spieler</span>
           <span class="tile-title">Raum erstellen</span>
@@ -87,7 +104,7 @@
             <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Bewegen</li>
             <li><kbd>Shift</kbd> Rennen (laut)</li>
             <li><kbd>Strg</kbd>/<kbd>C</kbd> Schleichen</li>
-            <li><kbd>E</kbd> Interagieren</li>
+            <li><kbd>E</kbd> Interagieren · Verstecken</li>
             <li><kbd>F</kbd> Taschenlampe</li>
             <li><kbd>R</kbd> Batterie wechseln</li>
             <li><kbd>Tab</kbd> Inventar · <kbd>Q</kbd> Ablegen</li>

@@ -288,6 +288,7 @@ export function buildHouse(scene, materials) {
 
   /* ---------- Statische Meshes erzeugen ---------- */
   const staticMeshes = b.build(group, materials);
+  P.loadPropModels(group, ctx.props); // optionale GLB-Möbel (PROP_MODELS)
 
   /* ---------- Türen ---------- */
   const doors = DOOR_DEFS.map((d) => createDoor(d, group, world, materials));
@@ -311,7 +312,10 @@ export function buildHouse(scene, materials) {
   // Ablageorten Raum zuordnen
   for (const s of ctx.slots) s.room = roomAt(s.pos.x, s.pos.y + 0.05, s.pos.z)?.id ?? s.room;
   for (const s of ctx.drawers) s.room = roomAt(s.pos.x, s.pos.y, s.pos.z)?.id ?? s.room;
-  for (const h of ctx.hides) h.room = roomAt(h.inside.x, h.inside.y + 0.1, h.inside.z)?.id ?? h.room;
+  ctx.hides.forEach((h, i) => {
+    h.idx = i;
+    h.room = roomAt(h.inside.x, h.inside.y + 0.1, h.inside.z)?.id ?? h.room;
+  });
 
   return {
     group, world, staticMeshes, doors, hatch, windows, moonLights, lampSpots,
@@ -593,6 +597,7 @@ function furnish(ctx) {
   P.shelf(ctx, 0.28, G, 8.2, 1);
   P.shelf(ctx, 0.28, G, 10.8, 1);
   P.dresser(ctx, 5.67, G, 8.9, 3);
+  P.wardrobe(ctx, 1.9, G, 7.42, 0); // Versteck im Erdgeschoss
   ctx.anchors.safe = { pos: new THREE.Vector3(5.5, G, 7.55), yaw: Math.PI };
   // Esszimmer
   P.table(ctx, 13, G, 3, 0, 2.0, 1.0);
@@ -607,6 +612,7 @@ function furnish(ctx) {
   P.table(ctx, 13.0, G, 8.5, 0, 1.2, 0.8);
   P.chair(ctx, 13.0, G, 7.7, 0);
   P.dresser(ctx, 15.67, G, 7.2, 3, '', 0.9);
+  P.wardrobe(ctx, 10.42, G, 6.95, 1); // Besenschrank – Versteck
   ctx.anchors.calendar = { pos: new THREE.Vector3(10.11, 1.5, 8.0), normal: new THREE.Vector3(1, 0, 0) };
   // Flur
   P.coatRack(ctx, 6.4, G, 0.6);

@@ -5,6 +5,7 @@
 import './ui.css';
 import { settings } from '../settings.js';
 import { ITEM_DEFS, INVENTORY_SLOTS } from '../items.js';
+import { DIFFICULTY } from '../config.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -133,6 +134,47 @@ export const ui = {
     setTimeout(() => { this._keypadCode = ''; this.updateKeypad(); }, 700);
   },
 
+  /* ---------- Kreatur-Feedback ---------- */
+
+  /** Roter Rand bei Gefahr (0..1). */
+  setDanger(v) {
+    const el = $('#fx-danger');
+    const q = Math.round(v * 50) / 50;
+    if (q !== this._danger) { this._danger = q; el.style.opacity = q; }
+  },
+
+  /** Overlay im Versteck: 'wardrobe' | 'bed' | null */
+  setHideOverlay(type) {
+    const el = $('#fx-hide');
+    el.className = `fx-hide ${type ?? 'hidden'}`;
+  },
+
+  /** Fortschrittsbalken unter dem Fadenkreuz (z. B. Wiederbeleben), null = aus. */
+  setHoldProgress(v) {
+    const el = $('#hold-progress');
+    el.classList.toggle('hidden', v == null);
+    if (v != null) $('#hold-fill').style.width = `${Math.round(v * 100)}%`;
+  },
+
+  /** „Am Boden“-Anzeige; null blendet aus. */
+  setDowned(info) {
+    const el = $('#downed');
+    el.classList.toggle('hidden', !info);
+    if (!info) return;
+    $('#downed-title').textContent = info.title;
+    $('#downed-text').textContent = info.text;
+    $('#downed-fill').style.width = `${Math.round((info.frac ?? 0) * 100)}%`;
+    el.querySelector('.downed-bar').style.display = info.frac == null ? 'none' : '';
+  },
+
+  /** Kurzer roter Schreckblitz. */
+  scare() {
+    const el = $('#fx-flash');
+    el.classList.remove('go');
+    void el.offsetWidth; // Animation neu starten
+    el.classList.add('go');
+  },
+
   showEnd({ eyebrow, title, sub, stats }) {
     $('#end-eyebrow').textContent = eyebrow;
     $('#end-title').textContent = title;
@@ -179,6 +221,21 @@ function initSettingsForm() {
   bindRange('#set-fov', 'fov');
   $('#set-invert').addEventListener('change', (e) => settings.set({ invertY: e.target.checked }));
   $('#set-fps').addEventListener('change', (e) => settings.set({ showFps: e.target.checked }));
+
+  // Schwierigkeit (Solo; im Multiplayer wählt der Host in der Lobby)
+  const syncDifficulty = () => {
+    const d = settings.get().difficulty;
+    document.querySelectorAll('#difficulty button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.v === d);
+      b.setAttribute('aria-checked', String(b.dataset.v === d));
+    });
+    $('#difficulty-desc').textContent = DIFFICULTY[d].desc;
+  };
+  document.querySelectorAll('#difficulty button').forEach((b) => b.addEventListener('click', () => {
+    settings.set({ difficulty: b.dataset.v });
+    syncDifficulty();
+  }));
+  syncDifficulty();
 
   const name = $('#name-input');
   name.value = settings.get().playerName;
