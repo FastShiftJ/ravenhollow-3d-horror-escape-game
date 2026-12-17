@@ -125,7 +125,7 @@ export class Input {
   }
 }
 
-const GAME_KEYS = new Set(['Tab', 'Space', 'ControlLeft', 'ControlRight', 'KeyF', 'KeyQ', 'KeyE', 'KeyR', 'ShiftLeft', 'ArrowUp', 'ArrowDown']);
+const GAME_KEYS = new Set(['Tab', 'Space', 'KeyT', 'KeyG', 'ControlLeft', 'ControlRight', 'KeyF', 'KeyQ', 'KeyE', 'KeyR', 'ShiftLeft', 'ArrowUp', 'ArrowDown']);
 
 export function isTyping(el) {
   return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);

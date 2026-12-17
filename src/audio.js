@@ -327,6 +327,16 @@ const SYNTHS = {
     a.tone(o, t, 0.5, { freq: 330, freqEnd: 495, gain: 0.15 });
     a.tone(o, t + 0.12, 0.6, { freq: 495, gain: 0.1 });
   },
+  /** Ping-Markierung eines Mitspielers (dezenter Doppelton) */
+  ping(a, o, t) {
+    a.tone(o, t, 0.18, { freq: 1175, gain: 0.08, attack: 0.004 });
+    a.tone(o, t + 0.09, 0.26, { freq: 1568, gain: 0.06, attack: 0.004 });
+  },
+  /** Ruf eines Mitspielers: gedämpfte Stimme aus Richtung des Rufenden */
+  call(a, o, t) {
+    a.noise(o, t, 0.32, { freq: 700, q: 3, gain: 0.5, attack: 0.03, freqEnd: 950 });
+    a.tone(o, t, 0.34, { type: 'triangle', freq: 210, freqEnd: 260, gain: 0.14, attack: 0.03 });
+  },
   /** Schiefe, verstimmte Spieluhr-Melodie (ca. 14 s) */
   musicbox(a, o, t) {
     const melody = [76, 79, 83, 81, 79, 76, 74, 76, 79, 76, 72, 71, 72, 74, 76, 0, 76, 79, 83, 84, 83, 79, 76, 74, 72, 74, 76, 0];

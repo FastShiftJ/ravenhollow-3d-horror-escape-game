@@ -15,6 +15,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "peer": "^1.0.2",
     "vite": "^7.0.0"
   }
 }

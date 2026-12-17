@@ -259,3 +259,75 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .downed .eyebrow { color: #ff5a4a; }
 .downed-bar { width: 260px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
 .downed-bar span { display: block; height: 100%; width: 100%; background: #ff5a4a; transition: width 0.2s linear; }
+
+/* ---------- Koop: Beitreten & Lobby ---------- */
+#join, #lobby { background: radial-gradient(ellipse at center, rgba(20, 12, 8, 0.55), rgba(0, 0, 0, 0.85)); }
+.panel-sub { margin: -0.6em 0 1.2em; color: var(--text-dim); font-size: 0.9rem; }
+.code-input {
+  width: 100%; padding: 16px; margin-bottom: 14px; border-radius: 16px; border: 1px solid var(--stroke-strong);
+  background: rgba(0, 0, 0, 0.35); color: var(--text); text-align: center; text-transform: uppercase;
+  font: 700 2rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.35em; outline: none;
+  transition: border-color 0.25s, box-shadow 0.25s;
+}
+.code-input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.net-error { color: #ff8a80; font-size: 0.86rem; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 80, 60, 0.08); border: 1px solid rgba(255, 80, 60, 0.25); }
+.net-error.info { color: var(--text-dim); background: rgba(255, 255, 255, 0.04); border-color: var(--stroke); }
+.lobby-panel { width: min(680px, 94vw); max-height: 94vh; overflow-y: auto; }
+@media (max-height: 520px) {
+  .lobby-panel { padding: 18px 22px; }
+  .lobby-panel h2 { font-size: 1.25rem; }
+  .room-code b { font-size: 1.6rem; }
+  .lobby-players li { padding: 6px 10px; }
+  .lobby-grid { gap: 14px; margin-bottom: 12px; }
+  .lobby-share { margin-bottom: 10px; }
+}
+.lobby-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.lobby-head h2 { margin-bottom: 0.4em; }
+.room-code { text-align: right; }
+.room-code b { display: block; font: 700 2.1rem/1.1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.18em; color: var(--text); }
+.lobby-share { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 16px; }
+.btn.small { padding: 8px 12px; font-size: 0.82rem; border-radius: 11px; }
+.share-link { font-size: 0.76rem; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.lobby-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 22px; margin-bottom: 20px; }
+.lobby-players { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lobby-players li {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--stroke); animation: rise 0.35s var(--ease);
+}
+.lobby-players li.empty { opacity: 0.35; border-style: dashed; animation: none; }
+.lobby-players .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); flex: none; }
+.lobby-players .nm { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lobby-players .badge { font-size: 0.66rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 7px; border-radius: 6px; background: rgba(255, 255, 255, 0.08); color: var(--text-dim); }
+.lobby-players .badge.host { background: var(--accent-soft); color: var(--accent); }
+.lobby-players .badge.ready { background: rgba(105, 240, 174, 0.14); color: #69f0ae; }
+.lobby-grid .seg { margin: 10px 0 8px; }
+.seg.locked button { cursor: default; }
+.seg.locked button:not(.active) { opacity: 0.45; }
+.hint-small { font-size: 0.8rem; color: var(--text-faint); margin: 10px 0 0; }
+.stack.row { flex-direction: row; }
+.stack.row .btn { flex: 1; }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+.btn.primary.ready-on { background: #69f0ae; color: #04170d; }
+@media (max-width: 620px) {
+  .lobby-grid { grid-template-columns: 1fr; }
+  .lobby-head { flex-direction: column; }
+  .room-code { text-align: left; }
+}
+
+/* ---------- Koop: Chat, Rufe, Pings ---------- */
+.chat-log { position: absolute; left: 22px; bottom: 120px; width: min(340px, 34vw); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.chat-line { max-width: 100%; padding: 7px 12px; border-radius: 11px; font-size: 0.84rem; animation: rise 0.3s var(--ease); transition: opacity 0.8s; overflow-wrap: anywhere; }
+.chat-line.call { font-size: 0.95rem; font-weight: 600; }
+.chat-line.fade { opacity: 0; }
+.chat-input-wrap { position: absolute; left: 22px; bottom: 76px; width: min(380px, 70vw); border-radius: 14px; padding: 4px; pointer-events: auto; }
+.chat-input-wrap input { width: 100%; padding: 10px 12px; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 0.9rem; }
+.call-panel { position: absolute; right: 22px; bottom: 50%; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 16px; pointer-events: auto; z-index: 8; }
+.call-panel button { padding: 11px 18px; border-radius: 11px; border: 1px solid var(--stroke); background: rgba(255, 255, 255, 0.06); color: var(--text); font-weight: 600; font-size: 0.95rem; }
+.pings { position: absolute; inset: 0; overflow: hidden; }
+.ping { position: absolute; left: 0; top: 0; will-change: transform; }
+.ping-dot { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 30%, transparent); box-shadow: 0 0 14px var(--c); }
+.ping-dot::after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--c); animation: ping-pulse 1.4s ease-out infinite; }
+.ping-label { position: absolute; left: 50%; top: -38px; transform: translateX(-50%); white-space: nowrap; font-size: 0.76rem; padding: 3px 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.6); color: #fff; }
+.ping-label i { font-style: normal; color: var(--text-dim); }
+.ping.edge .ping-label { display: none; }
+@keyframes ping-pulse { from { transform: scale(1); opacity: 0.9; } to { transform: scale(2.6); opacity: 0; } }

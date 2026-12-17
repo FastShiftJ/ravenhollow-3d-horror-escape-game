@@ -35,6 +35,12 @@
     </div>
     <div class="hud-fps" id="hud-fps"></div>
     <div class="hold-progress hidden" id="hold-progress"><span id="hold-fill"></span></div>
+    <div class="chat-log" id="chat-log"></div>
+    <div class="chat-input-wrap glass hidden" id="chat-input-wrap">
+      <input id="chat-input" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Nachricht an alle … (Enter)" aria-label="Chat" />
+    </div>
+    <div class="call-panel glass hidden" id="call-panel"></div>
+    <div class="pings" id="pings"></div>
     <div class="downed hidden" id="downed">
       <span class="eyebrow" id="downed-title">Am Boden</span>
       <div id="downed-text">Warte auf Hilfe …</div>
@@ -109,6 +115,9 @@
             <li><kbd>R</kbd> Batterie wechseln</li>
             <li><kbd>Tab</kbd> Inventar · <kbd>Q</kbd> Ablegen</li>
             <li><kbd>1</kbd>–<kbd>6</kbd> Slot wählen</li>
+            <li><kbd>Q</kbd> auf Mitspieler: Gegenstand geben</li>
+            <li><kbd>Mittelklick</kbd>/<kbd>G</kbd> Ping · <kbd>T</kbd> Chat</li>
+            <li><kbd>7</kbd>–<kbd>0</kbd> Rufe „Hier!“, „Lauf!“, „Gefunden!“, „Hilfe!“</li>
             <li><kbd>Esc</kbd> Pause</li>
           </ul>
         </div>
@@ -117,11 +126,67 @@
     </div>
   </section>
 
+  <!-- ============ Raum beitreten ============ -->
+  <section id="join" class="screen hidden">
+    <div class="panel glass join-panel">
+      <span class="eyebrow">Koop · Raum beitreten</span>
+      <h2>Roomcode eingeben</h2>
+      <p class="panel-sub">6 Zeichen, die dir der Host geschickt hat.</p>
+      <input id="join-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7XQ2M" aria-label="Roomcode" />
+      <p class="net-error hidden" id="join-error" role="alert"></p>
+      <div class="stack">
+        <button class="btn primary" data-action="join-submit" id="join-submit">Beitreten</button>
+        <button class="btn" data-action="net-cancel">Zurück</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Lobby ============ -->
+  <section id="lobby" class="screen hidden">
+    <div class="panel glass lobby-panel">
+      <div class="lobby-head">
+        <div>
+          <span class="eyebrow" id="lobby-eyebrow">Lobby</span>
+          <h2 id="lobby-title">Raum wird erstellt …</h2>
+        </div>
+        <div class="room-code" id="lobby-code-box">
+          <span class="eyebrow">Roomcode</span>
+          <b id="lobby-code">······</b>
+        </div>
+      </div>
+      <div class="lobby-share" id="lobby-share">
+        <button class="btn small" data-action="copy-code">Code kopieren</button>
+        <button class="btn small" data-action="copy-link">Einladungslink kopieren</button>
+        <span class="share-link" id="lobby-link"></span>
+      </div>
+      <p class="net-error hidden" id="lobby-error" role="alert"></p>
+      <div class="lobby-grid">
+        <div>
+          <span class="eyebrow">Spieler <span id="lobby-count">1/4</span></span>
+          <ul class="lobby-players" id="lobby-players"></ul>
+        </div>
+        <div>
+          <span class="eyebrow">Schwierigkeit</span>
+          <div class="seg" id="lobby-difficulty">
+            <button data-v="easy">Leicht</button><button data-v="normal">Normal</button><button data-v="nightmare">Albtraum</button>
+          </div>
+          <span class="diff-desc" id="lobby-difficulty-desc"></span>
+          <p class="hint-small" id="lobby-hint"></p>
+        </div>
+      </div>
+      <div class="stack row">
+        <button class="btn primary" data-action="lobby-main" id="lobby-main">Runde starten</button>
+        <button class="btn danger" data-action="net-cancel">Verlassen</button>
+      </div>
+    </div>
+  </section>
+
   <!-- ============ Pause ============ -->
   <section id="pause" class="screen hidden">
     <div class="panel glass pause-panel">
       <span class="eyebrow">Pausiert</span>
       <h2>Halt den Atem an.</h2>
+      <p class="panel-sub hidden" id="pause-mp">Im Koop läuft die Welt weiter – du bist nicht sicher.</p>
       <div class="stack">
         <button class="btn primary" data-action="resume">Weiterspielen</button>
         <button class="btn" data-action="settings">Einstellungen</button>

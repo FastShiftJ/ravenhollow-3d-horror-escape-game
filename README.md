@@ -3,10 +3,10 @@
 Kooperatives 3D-Horror-Escape-Spiel (1–4 Spieler) für den Browser.
 Fast-Shift_J Studios · Three.js · Vite · statisch hostbar (Cloudflare Pages).
 
-> Stand: **Phase 3** – Haus, Steuerung (Tastatur/Maus und Touch), Taschenlampe,
-> Gegenstände, Inventar, komplette Escape-Kette und die Kreatur „Der Hausherr“ mit
-> Verstecken, Wiederbeleben und Game Over. Multiplayer (Phase 4) und
-> Atmosphäre/Audio-Feinschliff (Phase 5) folgen.
+> Stand: **Phase 4** – Haus, Steuerung (Tastatur/Maus und Touch), Taschenlampe,
+> Gegenstände, Inventar, komplette Escape-Kette, die Kreatur „Der Hausherr“ mit
+> Verstecken, Wiederbeleben und Game Over sowie Koop-Multiplayer für 2–4 Spieler
+> mit Roomcode, Lobby, Chat und Pings. Atmosphäre/Audio-Feinschliff (Phase 5) folgt.
 
 ## Die Escape-Kette
 
@@ -76,6 +76,66 @@ npm run preview    # Build lokal testen (http://localhost:4173)
 
 Debug-Zugriff: `?debug` an die URL hängen → `window.__RH` ist das Spielobjekt.
 
+## Multiplayer (Koop mit Roomcode)
+
+**Ablauf:** „Raum erstellen“ erzeugt einen 6-stelligen Code (Großbuchstaben und Ziffern
+ohne O/0/I/1, z. B. `K7XQ2M`). Mitspieler geben ihn unter „Raum beitreten“ ein oder öffnen
+den Einladungslink `…/?room=K7XQ2M` und landen direkt in der Lobby. Dort setzen sie sich
+auf „Bereit“; der Host wählt die Schwierigkeit und startet die Runde (alleine geht auch).
+Nach der Runde holt der Host alle mit „Zurück zur Lobby“ wieder zusammen.
+
+**Technik:**
+- WebRTC-Datenkanäle über [PeerJS](https://peerjs.com). Der öffentliche PeerJS-Server
+  (`0.peerjs.com`) vermittelt nur den Verbindungsaufbau; die Spieldaten laufen direkt
+  zwischen den Browsern. PeerJS-ID des Hosts = `ravenhollow-` + Roomcode.
+- **Host-autoritativ:** Der Host simuliert Kreatur, Gegenstände, Türen, Rätsel und den Seed
+  und schickt den Spielzustand mit 20 Hz an alle (ca. 4 KB pro Paket). Clients senden ihre
+  Position mit 20 Hz und Aktionsanfragen; erst die Bestätigung des Hosts zählt – so kann
+  kein Gegenstand doppelt aufgehoben werden. Die eigene Bewegung bleibt lokal (keine Verzögerung),
+  die Mitspieler werden mit 120 ms Puffer interpoliert.
+- **Abbrüche:** Beide Seiten senden jede Sekunde ein Lebenszeichen. Wer 10 s stumm ist, gilt
+  als getrennt. Verlässt ein Spieler den Raum, fallen seine Gegenstände an seiner Position
+  zu Boden. Verlässt der Host den Raum, sehen alle „Host hat das Spiel verlassen“.
+- Ist der Host-Tab im Hintergrund, läuft die Welt über einen Worker-Takt weiter.
+- Fehlermeldungen: falscher Code, Raum voll (max. 4), Runde läuft schon, andere Spielversion,
+  Verbindung blockiert (Firewall/VPN), Signalserver nicht erreichbar.
+
+**Koop-Steuerung:**
+
+| Taste | Aktion |
+|---|---|
+| Q (Blick auf Mitspieler) | Gewählten Gegenstand übergeben |
+| Mittlere Maustaste oder G | Ping: Ort oder Gegenstand für alle markieren |
+| T | Text-Chat (Enter senden, Esc abbrechen) |
+| 7 · 8 · 9 · 0 | Rufe „Hier!“, „Lauf!“, „Gefunden!“, „Hilfe!“ (laut – die Kreatur hört mit) |
+| E gedrückt halten | Gefangenen Mitspieler wiederbeleben (3 s, innerhalb von 30 s) |
+
+Auf Touch-Geräten gibt es im Koop zusätzlich die Knöpfe „Ping“ und „Rufen“.
+Im Koop pausiert das Pause-Menü die Welt nicht.
+
+**Rätsel zu zweit:** Den Hebel im Keller kann ein Spieler gedrückt halten, während der andere
+durch das Gitter in den Heizungsraum geht. Solo (oder wenn ihr keine Lust auf Absprachen habt)
+hängt man stattdessen das Gewicht an den Hebel.
+
+**Eigener Signalserver / Tests:** Mit `?peer=host:port` (oder einer vollen URL) nutzt das Spiel
+einen anderen PeerJS-Server, z. B. für lokale Tests ohne Internet:
+
+```bash
+npx peerjs --port 9000          # Signalserver aus dem Paket „peer“ (devDependency)
+# dann zwei Tabs: http://localhost:4173/?peer=localhost:9000
+```
+
+**Netzwerkhinweise:** Für Spieler in sehr restriktiven Netzen (Firmen-Firewall, manche
+Mobilfunk-NATs) reicht STUN nicht; PeerJS bringt dafür einen öffentlichen TURN-Server mit.
+Für eine stabile Produktion lohnt sich ein eigener TURN-Dienst (z. B. Cloudflare Calls TURN)
+– einzutragen in `src/net.js` unter `ICE_SERVERS`.
+
+**Umstieg auf Cloudflare Workers + Durable Objects:** Die gesamte Netzwerkschicht steckt in
+`src/net.js` mit der Schnittstelle `createRoom()`, `joinRoom(code)`, `send(msg, to)`,
+`onMessage(fn)` (+ `onPeerJoin`, `onPeerLeave`, `onClose`, `kick`, `close`). Eine
+WebSocket-Variante, bei der ein Durable Object pro Roomcode die Nachrichten weiterreicht,
+muss nur diese Funktionen nachbilden; `session.js` und das Spiel bleiben unverändert.
+
 ## Deployment auf Cloudflare Pages
 
 - Build-Befehl: `npm run build`
@@ -97,7 +157,7 @@ Der Build nutzt relative Pfade (`base: './'`) und läuft daher auch in Unterordn
 | R | Batterie wechseln |
 | Tab | Inventar anzeigen |
 | 1–6 / Mausrad | Inventar-Slot wählen |
-| Q | Gewählten Gegenstand ablegen |
+| Q | Gewählten Gegenstand ablegen (im Koop: an den angeschauten Mitspieler übergeben) |
 | Esc | Pause |
 
 ### Touch (Tablet & Handy)
@@ -122,7 +182,10 @@ Auf Touch-Geräten wird die Auflösung (Pixel-Ratio) auf 1 begrenzt, damit die B
 
 ```
 src/
-  main.js              Spielzustand, Renderer, Hauptschleife, Interaktions-Routing
+  main.js              Spielzustand, Renderer, Hauptschleife, Interaktions-Routing, Koop-Ablauf
+  net.js               Netzwerkschicht (PeerJS/WebRTC): createRoom, joinRoom, send, onMessage
+  session.js           Koop-Protokoll: Lobby, Zustands-Sync, Anfragen, Lebenszeichen
+  players.js           Mitspieler-Avatare mit Interpolation und Taschenlampen
   puzzles.js           Autoritative Simulation: Seed-Setup, Regeln, Ziele, Rundenende (host-seitig)
   monster.js           Kreatur-KI (MonsterAI, host-seitig) und Darstellung (MonsterView)
   items.js             Gegenstände: Definitionen, Icons, Modelle, Darstellung
@@ -143,7 +206,8 @@ src/
   world/materials.js   PBR-Materialbibliothek (+ MATERIAL_OVERRIDES für echte Texturen)
   world/textures.js    Prozedurale Texturen (Holzdielen, Tapete, Fliesen, …)
   util/rng.js          Seed-basierter Zufall
-  ui/                  Menü, HUD, Einstellungen (Liquid Glass, #FF7A1A), Touch-Steuerung (touch.js/css)
+  ui/                  Menü, HUD, Einstellungen (Liquid Glass, #FF7A1A), Touch-Steuerung (touch.js/css),
+                       Lobby/Beitreten (lobby.js), Chat/Rufe/Pings (social.js)
 ```
 
 ### Eigene Modelle und Texturen

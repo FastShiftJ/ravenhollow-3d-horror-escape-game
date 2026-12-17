@@ -23,6 +23,9 @@ const BUTTONS = [
   { code: 'KeyR', label: 'Batterie' },
   { code: 'KeyQ', label: 'Ablegen' },
   { code: 'Tab', label: 'Inventar' },
+  // Nur im Koop sichtbar (body.mp)
+  { code: 'KeyG', label: 'Ping', cls: 'mp-only' },
+  { code: 'TouchCall', label: 'Rufen', cls: 'mp-only' },
 ];
 
 export class TouchControls {

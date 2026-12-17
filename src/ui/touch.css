@@ -70,3 +70,5 @@ body.touch .tile-controls { display: none; }
     color: #fff; font: 600 1.05rem/1.5 inherit; text-align: center; padding: 30px; pointer-events: none;
   }
 }
+.tbtn.mp-only { display: none; }
+body.mp .tbtn.mp-only { display: block; }

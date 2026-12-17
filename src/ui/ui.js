@@ -12,7 +12,7 @@ const $ = (sel) => document.querySelector(sel);
 export const ui = {
   /** Zeigt genau einen der Haupt-Screens (oder keinen bei null). */
   showScreen(id) {
-    for (const s of ['loading', 'menu', 'pause', 'end']) $('#' + s).classList.toggle('hidden', s !== id);
+    for (const s of ['loading', 'menu', 'join', 'lobby', 'pause', 'end']) $('#' + s).classList.toggle('hidden', s !== id);
   },
 
   setProgress(p, label) {

@@ -4,8 +4,9 @@
  * Spielzustand (Laden → Menü → Spiel ⇄ Pause → Ende).
  *
  * Spiellogik: Die autoritative Simulation (puzzles.js) läuft beim Host –
- * im Solo-Modus also hier im Browser. Alle Aktionen gehen über request(),
- * damit Phase 4 (Multiplayer) sie nur noch über das Netzwerk umleiten muss.
+ * im Solo-Modus also hier im Browser. Alle Aktionen gehen über request():
+ * Solo/Host fragen die Simulation direkt, Clients schicken die Anfrage über
+ * die Sitzung (session.js) an den Host und warten auf seine Bestätigung.
  * Die Kreatur (monster.js) lebt in der Simulation; hier wird sie nur
  * dargestellt (MonsterView) und ihr Zustand in Bild und Ton übersetzt.
  */
@@ -27,6 +28,12 @@ import { MonsterView } from './monster.js';
 import { DIFFICULTY, DOWN_TIME, REVIVE_TIME } from './config.js';
 import { audio } from './audio.js';
 import { randomSeed } from './util/rng.js';
+import { Session } from './session.js';
+import { RemotePlayers } from './players.js';
+import { social, CALLS } from './ui/social.js';
+import { lobbyUi, inviteLink, copyText } from './ui/lobby.js';
+import { normalizeCode, isValidCode } from './net.js';
+import { ITEM_DEFS } from './items.js';
 
 const QUALITY = {
   low: { pixelRatio: 0.75, shadow: 512, aniso: 2 },
@@ -34,7 +41,8 @@ const QUALITY = {
   high: { pixelRatio: 1.5, shadow: 1024, aniso: 8 },
 };
 
-const LOCAL_ID = 'local';
+const LOCAL_ID = 'p0';
+const CLIENT_STATS_RATE = 2; // s – Client meldet seine Strecke für die Endstatistik
 
 class Game {
   constructor() {
@@ -51,7 +59,12 @@ class Game {
     this.heartT = 0;
     this.scareT = 0; // läuft nach dem Fang (Kamera auf die Kreatur)
     this.reviving = null; // Spieler-ID, die gerade wiederbelebt wird
+    this.mode = 'solo'; // 'solo' | 'host' | 'client'
+    this.session = null;
+    this.busy = new Set(); // Client: laufende Anfragen (gegen Doppelklicks)
   }
+
+  get online() { return this.mode !== 'solo'; }
 
   async init() {
     const s = settings.get();
@@ -103,13 +116,19 @@ class Game {
     this.items = new ItemView(this.scene, materials, this.interactor);
     ui.setProgress(0.88, 'Der Hausherr erwacht …');
     await tick();
-    this.sim = new Simulation(this.house, (ev) => this.onSimEvent(ev));
+    this.sim = new Simulation(this.house, (ev) => {
+      this.onSimEvent(ev);
+      if (this.mode === 'host') this.session?.hostEvent(ev);
+    });
     this.monster = new MonsterView(this.scene);
+    this.remote = new RemotePlayers(this.scene);
 
     this.touch = new TouchControls(this.input, {
       onPause: () => this.pause(),
       onSelectSlot: (i) => { this.selected = i; },
     });
+    lobbyUi.initJoin((code) => this.joinRoom(code));
+    lobbyUi.onDifficulty((d) => this.session?.setDifficulty(d));
     TouchControls.detect(this.input, () => {
       this.applyQuality();
       if (this.state === 'playing') this.touch.show(true);
@@ -134,6 +153,13 @@ class Game {
     await new Promise((res) => setTimeout(res, 350));
     this.enterMenu();
     r.setAnimationLoop(() => this.frame());
+
+    // Einladungslink (?room=CODE) → direkt beitreten
+    const room = normalizeCode(new URLSearchParams(location.search).get('room') ?? '');
+    if (room) {
+      this.openJoin(room);
+      if (isValidCode(room)) this.joinRoom(room);
+    }
   }
 
   applyQuality() {
@@ -166,9 +192,35 @@ class Game {
   /* ---------------- Runde ---------------- */
 
   /** Neue Runde: Seed erzeugen (Host), Zustand aufbauen, Welt zurücksetzen. */
-  newRound(seed = randomSeed()) {
+  newRound(seed = randomSeed(), ids = [this.pid]) {
     this.seed = seed;
-    this.gs = this.sim.newRound(seed, this.difficulty, [this.pid]);
+    this.applyRound(this.sim.newRound(seed, this.difficulty, ids));
+    return this.gs;
+  }
+
+  /** Host: Runde für alle Spieler der Lobby erzeugen (Session ruft das auf). */
+  createNetRound(ids, difficulty) {
+    this.difficulty = difficulty;
+    return this.newRound(randomSeed(), ids);
+  }
+
+  /** Beide Seiten: Runde mit dem Zustand des Hosts beginnen. */
+  startNetRound(state) {
+    if (this.mode === 'client') {
+      this.difficulty = state.difficulty;
+      this.applyRound(state);
+    }
+    this.beginPlay();
+  }
+
+  /** Client: neuer Zustand vom Host (20 Hz). */
+  onNetState(s) {
+    if (this.mode === 'client' && (this.state === 'playing' || this.state === 'paused' || this.state === 'ended')) this.gs = s;
+  }
+
+  /** Welt und lokale Werte auf einen Rundenzustand zurücksetzen. */
+  applyRound(state) {
+    this.gs = state;
     this.items.clear();
     this.fixtures.setupRound(this.gs);
     for (const d of this.house.doors) { d.open = false; d.angle = 0; d.collider.enabled = true; }
@@ -183,6 +235,12 @@ class Game {
     this.reviving = null;
     this.scareT = 0;
     this.monster.initialized = false;
+    this.hideView = null;
+    this.busy.clear();
+    this._escapeSent = false;
+    this.statsT = 0;
+    this.remote.clear();
+    social.clearPings();
     ui.setDanger(0);
     ui.setHideOverlay(null);
     ui.setDowned(null);
@@ -219,11 +277,26 @@ class Game {
     }
   }
 
-  /** Aktion an die Simulation (Solo: lokal; Phase 4: an den Host). */
-  request(action) {
-    const res = this.sim.handle(this.pid, action);
-    if (res?.msg) ui.message(res.msg);
-    return res;
+  /**
+   * Aktion an die Simulation. Solo/Host: sofort lokal. Client: an den Host,
+   * der sie prüft und bestätigt (so kann niemand einen Gegenstand doppelt aufheben).
+   * Gibt immer ein Promise mit {ok, msg, …} zurück.
+   * @param key optional: gleichartige Anfragen nicht doppelt senden, solange eine läuft
+   */
+  request(action, key = null) {
+    const show = (res) => {
+      if (res?.msg) ui.message(res.msg);
+      return res ?? { ok: false };
+    };
+    if (this.mode !== 'client') return Promise.resolve(show(this.sim.handle(this.pid, action)));
+    if (key) {
+      if (this.busy.has(key)) return Promise.resolve({ ok: false, busy: true });
+      this.busy.add(key);
+    }
+    return this.session.request(action).then((res) => {
+      if (key) this.busy.delete(key);
+      return show(res);
+    });
   }
 
   /** Ereignisse der Simulation (Geräusche, Meldungen, Ende). */
@@ -248,6 +321,7 @@ class Game {
         }
         break;
       case 'end': {
+        if (this.state !== 'playing' && this.state !== 'paused') break;
         const delay = ev.result === 'caught' || this.scareT > 0 ? 2600 : 900;
         setTimeout(() => { if (this.state === 'playing' || this.state === 'paused') this.showEnd(ev.result); }, delay);
         break;
@@ -266,7 +340,7 @@ class Game {
     };
   }
 
-  me() { return this.gs.players[this.pid]; }
+  me() { return this.gs.players[this.pid] ?? { left: true }; }
 
   inventory() {
     return (this.gs.inventories[this.pid] ?? []).map((id) => (id ? this.gs.items[id] : null));
@@ -289,15 +363,28 @@ class Game {
 
   startSolo() {
     audio.init();
+    this.leaveSession();
+    this.mode = 'solo';
+    this.pid = LOCAL_ID;
     this.difficulty = settings.get().difficulty;
     this.newRound();
-    const spawn = this.house.spawnPoints[0];
-    this.player.spawn(spawn, -Math.PI * 0.25);
+    this.beginPlay();
+  }
+
+  /** Gemeinsamer Rundenbeginn (Solo und Koop): Spawn, HUD, Begrüßung. */
+  beginPlay() {
+    audio.init();
+    const ids = Object.keys(this.gs.players).sort();
+    const slot = Math.max(0, ids.indexOf(this.pid));
+    this.player.spawn(this.house.spawnPoints[slot % this.house.spawnPoints.length], -Math.PI * 0.25);
     this.state = 'playing';
     this.input.enabled = true;
+    document.body.classList.toggle('mp', this.online);
     ui.showScreen(null);
     ui.showHud(true);
-    ui.message(this.input.touchMode
+    ui.message(this.online
+      ? `Ihr wacht im Wohnzimmer auf. ${ids.length > 1 ? 'Bleibt zusammen – oder teilt euch auf.' : ''}`
+      : this.input.touchMode
       ? 'Du wachst im Wohnzimmer auf. Links bewegen, rechts wischen zum Umsehen.'
       : 'Du wachst im Wohnzimmer auf. Es ist stockdunkel.', 5000);
     setTimeout(() => {
@@ -311,7 +398,11 @@ class Game {
     if (this.state !== 'playing') return;
     this.state = 'paused';
     this.input.enabled = false;
+    this.input.keys.clear();
     this.releaseLever();
+    this.stopRevive();
+    if (social.chatOpen()) social.closeChat();
+    document.getElementById('pause-mp').classList.toggle('hidden', !this.online);
     ui.showScreen('pause');
   }
 
@@ -332,17 +423,22 @@ class Game {
     ui.showHud(false);
     ui.setDanger(0);
     ui.setHideOverlay(null);
+    social.closeChat();
     const gs = this.gs;
-    const me = gs.players[this.pid];
+    const me = this.me();
     const t = me.escapeTime ?? gs.time;
     const mm = Math.floor(t / 60), ss = String(Math.floor(t % 60)).padStart(2, '0');
     const iEscaped = !!me.escaped;
     const solo = Object.keys(gs.players).length === 1;
+    const team = Object.values(gs.players);
+    const escapedCount = team.filter((p) => p.escaped).length;
     let eyebrow, title, sub;
     if (iEscaped) {
       eyebrow = 'Entkommen';
       title = 'Du bist entkommen.';
-      sub = 'Hinter dir fällt die Tür ins Schloss. Ravenhollow schweigt.';
+      sub = solo || escapedCount === team.length
+        ? 'Hinter dir fällt die Tür ins Schloss. Ravenhollow schweigt.'
+        : `${escapedCount} von ${team.length} haben es nach draußen geschafft.`;
     } else if (result === 'escaped') {
       eyebrow = 'Teilweise entkommen';
       title = 'Deine Freunde sind draußen.';
@@ -366,6 +462,10 @@ class Game {
         { value: gs.code, label: 'Tresorcode dieser Runde' },
       ],
     });
+    // Koop: Host bringt alle zurück in die Lobby, Clients warten darauf
+    const again = document.querySelector('#end [data-action="again"]');
+    again.textContent = this.mode === 'solo' ? 'Nochmal spielen' : this.mode === 'host' ? 'Zurück zur Lobby' : 'Warte auf den Host …';
+    again.disabled = this.mode === 'client';
   }
 
   /* ---------------- Eingaben ---------------- */
@@ -385,6 +485,14 @@ class Game {
         else if (code === 'Escape') this.closeModal();
         return;
       }
+      // Koop-Kommunikation geht auch als Zuschauer
+      if (this.online) {
+        if (code === 'KeyT') { this.openChat(); return; }
+        if (code === 'TouchCall') { social.toggleCallPanel((i) => (i === 'chat' ? this.openChat() : this.call(i))); return; }
+        const call = CALLS.findIndex((c) => c.key === code);
+        if (call >= 0) { this.call(call); return; }
+        if (code === 'KeyG') { this.ping(); return; }
+      }
       // Gefangen oder Zuschauer: nur noch das Inventar ansehen
       if (!isActive(this.me()) && code !== 'Tab') return;
       if (code === 'KeyF') {
@@ -401,8 +509,8 @@ class Game {
         else if (this.reviveCandidate()) this.startRevive();
         else if (isActive(me)) this.interact();
       }
-      if (code === 'KeyR') this.request({ type: 'battery', pos: this.feet() });
-      if (code === 'KeyQ') this.dropSelected();
+      if (code === 'KeyR') this.request({ type: 'battery', pos: this.feet() }, 'battery');
+      if (code === 'KeyQ') this.dropOrGive();
       if (code === 'Tab') ui.toggleInventory();
       if (/^Digit[1-6]$/.test(code)) this.selected = Number(code.slice(-1)) - 1;
     });
@@ -413,8 +521,9 @@ class Game {
       if (this.state !== 'playing' || this.modal) return;
       this.selected = (this.selected + dir + INVENTORY_SLOTS) % INVENTORY_SLOTS;
     });
-    this.input.on('mousedown', () => {
+    this.input.on('mousedown', (button) => {
       if (this.state !== 'playing') return;
+      if (button === 1) { if (this.online && !this.modal) this.ping(); return; }
       if (this.modal === 'reader') { this.closeModal(); return; }
       if (!this.modal && !this.input.locked) this.input.lock();
     });
@@ -436,18 +545,273 @@ class Game {
     ui.bindActions((action) => {
       switch (action) {
         case 'solo': this.startSolo(); break;
-        case 'create':
-        case 'join': ui.toast('Multiplayer folgt in Phase 4.'); break;
+        case 'create': this.createRoom(); break;
+        case 'join': this.openJoin(); break;
+        case 'join-submit': this.joinRoom(lobbyUi.joinCode()); break;
+        case 'net-cancel': this.quitToMenu(); break;
+        case 'copy-code': this.copy(this.session?.code, 'Code kopiert.'); break;
+        case 'copy-link': this.copy(this.session?.code && inviteLink(this.session.code), 'Einladungslink kopiert.'); break;
+        case 'lobby-main': this.lobbyMain(); break;
         case 'settings': ui.openSettings(); break;
         case 'close-settings': ui.closeSettings(); break;
         case 'resume': this.resume(); break;
-        case 'quit': ui.closeSettings(); this.newRound(); this.enterMenu(); break;
-        case 'again': this.startSolo(); break;
+        case 'quit': this.quitToMenu(); break;
+        case 'again':
+          if (this.mode === 'solo') this.startSolo();
+          else if (this.mode === 'host') this.session.returnToLobby();
+          break;
         case 'close-keypad': this.closeModal(); break;
         case 'close-reader': if (this.modal === 'reader') this.closeModal(); break;
         default: break;
       }
     });
+  }
+
+  /* ---------------- Koop: Raum, Lobby, Sitzung ---------------- */
+
+  /** Hauptmenü-Kachel „Raum erstellen“. */
+  async createRoom() {
+    audio.init();
+    this.leaveSession();
+    this.mode = 'host';
+    this.pid = 'p0';
+    const session = this.session = new Session(this);
+    lobbyUi.pending('Raum wird erstellt …');
+    ui.showScreen('lobby');
+    try {
+      await session.host();
+      // Wenn der Signalserver die Verbindung verliert, bleibt der Raum für
+      // verbundene Spieler offen – neue können dann aber nicht beitreten.
+    } catch (err) {
+      if (this.session !== session) return;
+      this.session = null;
+      this.mode = 'solo';
+      lobbyUi.error(err.message ?? 'Der Raum konnte nicht erstellt werden.');
+      document.getElementById('lobby-title').textContent = 'Kein Raum';
+    }
+  }
+
+  openJoin(prefill = '') {
+    this.leaveSession();
+    lobbyUi.openJoin(prefill);
+    ui.showScreen('join');
+  }
+
+  /** Mit Roomcode beitreten (Button, Enter oder ?room=CODE). */
+  async joinRoom(input) {
+    const code = normalizeCode(input);
+    if (!isValidCode(code)) {
+      lobbyUi.joinError('Ein Roomcode hat 6 Zeichen: Buchstaben ohne O und I, Ziffern 2–9.');
+      return;
+    }
+    if (this._joining) return;
+    this._joining = true;
+    audio.init();
+    this.leaveSession();
+    lobbyUi.joinBusy(true);
+    lobbyUi.joinError('Verbinde mit dem Raum …', true);
+    const session = this.session = new Session(this);
+    this.mode = 'client';
+    try {
+      await session.join(code);
+      if (this.session !== session) return;
+      this.pid = session.pid;
+      lobbyUi.pending('Verbunden');
+      if (session.lobby) this.onLobby(session.lobby);
+      ui.showScreen('lobby');
+    } catch (err) {
+      if (this.session === session) {
+        session.leave();
+        this.session = null;
+        this.mode = 'solo';
+        lobbyUi.joinError(err.message ?? 'Beitreten fehlgeschlagen.');
+      }
+    } finally {
+      this._joining = false;
+      lobbyUi.joinBusy(false);
+    }
+  }
+
+  /** Lobby-Zustand vom Host (oder vom eigenen Host-Code). */
+  onLobby(lobby) {
+    if (!this.session) return;
+    if (!this.bgWorker) this.startBackgroundTicker();
+    lobbyUi.render(lobby, this.session.pid, this.mode === 'host');
+  }
+
+  /** Host: „Runde starten“ · Client: „Bereit“ umschalten. */
+  lobbyMain() {
+    const s = this.session;
+    if (!s?.lobby) return;
+    if (this.mode === 'host') {
+      if (!s.allReady()) { lobbyUi.error('Noch nicht alle sind bereit.', true); return; }
+      s.startRound();
+    } else {
+      const me = s.lobby.players.find((p) => p.pid === s.pid);
+      s.setReady(!me?.ready);
+    }
+  }
+
+  /** Nach einer Koop-Runde: alle zurück in die Lobby. */
+  backToLobby() {
+    this.state = 'lobby';
+    this.input.enabled = false;
+    this.input.unlock();
+    this.touch.show(false);
+    this.releaseLever();
+    social.closeChat();
+    social.clearPings();
+    this.remote.clear();
+    ui.closeReader(); ui.closeKeypad(); ui.toggleInventory(false); ui.closeSettings();
+    this.modal = null;
+    ui.showHud(false);
+    ui.setDanger(0); ui.setHideOverlay(null); ui.setDowned(null);
+    document.body.classList.remove('mp');
+    // Frische Kulisse für den Lobby-Hintergrund
+    this.newRound();
+    this.menuTime = 0;
+    this.flashlight.has = true;
+    this.flashlight.on = true;
+    lobbyUi.error(null);
+    if (this.session?.lobby) this.onLobby(this.session.lobby);
+    ui.showScreen('lobby');
+  }
+
+  /** Verbindung beendet (Host weg, Netzwerkfehler) → Hauptmenü mit Meldung. */
+  onSessionClosed(text) {
+    if (!this.session) return;
+    this.session = null;
+    this.mode = 'solo';
+    this.pid = LOCAL_ID;
+    this.toMenu();
+    ui.toast(text);
+  }
+
+  /** Sitzung sauber verlassen (Host: Raum schließen, Client: austreten). */
+  leaveSession() {
+    if (!this.session) return;
+    const s = this.session;
+    this.session = null;
+    s.leave();
+    this.mode = 'solo';
+    this.pid = LOCAL_ID;
+  }
+
+  quitToMenu() {
+    this.leaveSession();
+    this.toMenu();
+  }
+
+  /** Zurück ins Hauptmenü und eine frische Solo-Runde als Kulisse vorbereiten. */
+  toMenu() {
+    ui.closeSettings();
+    social.closeChat();
+    this.remote.clear();
+    document.body.classList.remove('mp');
+    this.newRound();
+    this.enterMenu();
+  }
+
+  async copy(text, done) {
+    if (!text) return;
+    ui.toast(await copyText(text) ? done : 'Kopieren nicht möglich – bitte manuell markieren.');
+  }
+
+  /* ---------- Chat, Rufe, Pings ---------- */
+
+  openChat() {
+    if (social.chatOpen() || !this.session) return;
+    const wasEnabled = this.input.enabled;
+    this.input.enabled = false;
+    this.input.keys.clear();
+    this.noAutoPause = true;
+    this.input.unlock();
+    social.openChat((text) => this.session?.chat(text), () => {
+      this.noAutoPause = false;
+      if (this.state === 'playing') {
+        this.input.enabled = wasEnabled && !this.modal;
+        if (!this.modal) this.input.lock();
+      }
+    });
+  }
+
+  call(i) {
+    if (!this.session || !CALLS[i]) return;
+    const now = performance.now();
+    if (now - (this._callT ?? 0) < 1200) return; // kein Dauerfeuer
+    this._callT = now;
+    this.session.chat(CALLS[i].text, true);
+  }
+
+  onChat(m) {
+    social.addChat(m.name, m.color, m.text, m.call);
+    if (m.call && m.pid !== this.pid) {
+      const pose = this.remote.poseOf(m.pid);
+      audio.play('call', pose ? pose.p : null);
+    }
+  }
+
+  /** Mittelklick / G: Ort oder angeschauten Gegenstand für alle markieren. */
+  ping() {
+    if (!this.session || this.state !== 'playing') return;
+    const now = performance.now();
+    if (now - (this._pingT ?? 0) < 600) return;
+    this._pingT = now;
+    const it = this.interactor.current;
+    let pos, label;
+    if (it?.center) {
+      pos = [it.center.x, it.center.y, it.center.z];
+      label = it.kind === 'item' ? ITEM_DEFS[this.gs.items[it.id]?.type]?.name ?? 'Gegenstand' : (this.labelFor(it) || 'Hier');
+    } else {
+      // Blickstrahl bis zur nächsten Wand (statische Geometrie), max. 25 m
+      const c = this.camera.position;
+      const f = this.camera.getWorldDirection(new THREE.Vector3());
+      const w = this.house.world;
+      let lo = 0, hi = 25;
+      if (!w.segmentBlocked(c.x, c.y, c.z, c.x + f.x * hi, c.y + f.y * hi, c.z + f.z * hi, true)) hi = 25;
+      else {
+        for (let i = 0; i < 14; i++) {
+          const mid = (lo + hi) / 2;
+          if (w.segmentBlocked(c.x, c.y, c.z, c.x + f.x * mid, c.y + f.y * mid, c.z + f.z * mid, true)) hi = mid; else lo = mid;
+        }
+      }
+      const d = Math.max(0.5, lo - 0.1);
+      pos = [c.x + f.x * d, c.y + f.y * d, c.z + f.z * d];
+      label = 'Hier';
+    }
+    this.session.ping(pos.map((v) => Math.round(v * 100) / 100), label);
+  }
+
+  onPing(m) {
+    social.addPing(m.pos, m.label, m.color, m.name);
+    audio.play('ping', m.pos);
+  }
+
+  /** Mitspieler direkt vor mir (für Übergeben mit Q). */
+  lookTeammate() {
+    if (!this.online) return null;
+    const c = this.camera.position;
+    const f = this.camera.getWorldDirection(new THREE.Vector3());
+    let best = null, bestD = 2.4;
+    for (const [pid, p] of Object.entries(this.gs.players)) {
+      if (pid === this.pid || !isActive(p) || p.hide != null) continue;
+      const pose = this.remote.poseOf(pid);
+      if (!pose) continue;
+      const dx = pose.p[0] - c.x, dz = pose.p[2] - c.z, dy = pose.p[1] + 1.1 - c.y;
+      const d = Math.hypot(dx, dy, dz);
+      if (d > bestD) continue;
+      if ((dx * f.x + dy * f.y + dz * f.z) / d < 0.82) continue;
+      best = pid; bestD = d;
+    }
+    return best;
+  }
+
+  dropOrGive() {
+    const to = this.lookTeammate();
+    if (!to) { this.dropSelected(); return; }
+    const inv = this.gs.inventories[this.pid];
+    if (!inv?.[this.selected]) { ui.message('Kein Gegenstand im gewählten Slot.'); return; }
+    this.request({ type: 'give', slot: this.selected, to }, 'give');
   }
 
   feet() { return [this.player.pos.x, this.player.pos.y, this.player.pos.z]; }
@@ -479,17 +843,17 @@ class Game {
     let d = 0.6;
     const p = this.player.pos;
     while (d > 0.1 && this.house.world.segmentBlocked(p.x, p.y + 0.3, p.z, p.x + f.x * d, p.y + 0.3, p.z + f.z * d, true)) d -= 0.1;
-    this.request({ type: 'drop', slot: this.selected, pos: [p.x + f.x * d, p.y + 0.4, p.z + f.z * d], yaw: this.player.yaw });
+    this.request({ type: 'drop', slot: this.selected, pos: [p.x + f.x * d, p.y + 0.4, p.z + f.z * d], yaw: this.player.yaw }, 'drop');
   }
 
   /* ---------- Verstecke ---------- */
 
-  enterHide(idx) {
-    const res = this.request({ type: 'hide', idx });
-    if (!res.ok) return;
+  async enterHide(idx) {
+    const res = await this.request({ type: 'hide', idx }, 'hide');
+    if (!res.ok || this.state === 'menu') return;
     const h = this.house.hides[idx];
     const dir = h.exit.clone().sub(h.inside).setY(0).normalize();
-    this.hideView = { idx, base: Math.atan2(dir.x, dir.z) + Math.PI, dir, h };
+    this.hideView = { idx, base: Math.atan2(dir.x, dir.z) + Math.PI, dir, h, since: this.time };
     this.player.yaw = this.hideView.base;
     this.player.pitch = 0;
     this.flashlight.on = false; // Licht aus – es würde dich verraten
@@ -498,8 +862,9 @@ class Game {
       : 'Du kriechst unter das Bett. Staub. Stille.', 3200);
   }
 
-  leaveHide() {
-    const res = this.request({ type: 'unhide' });
+  async leaveHide() {
+    const res = await this.request({ type: 'unhide' }, 'hide');
+    if (res.busy) return;
     if (res.ok && res.exit) {
       this.player.spawn(new THREE.Vector3(...res.exit), this.player.yaw);
     }
@@ -574,18 +939,18 @@ class Game {
     const pos = it.center ? [it.center.x, it.center.y, it.center.z] : this.feet();
     switch (it.kind) {
       case 'item':
-        this.request({ type: 'pickup', itemId: it.id, prefer: this.selected, pos: this.feet() });
+        this.request({ type: 'pickup', itemId: it.id, prefer: this.selected, pos: this.feet() }, 'item:' + it.id);
         break;
       case 'hide': this.enterHide(it.id); break;
       case 'door':
         if (it.def.grate) { ui.message('Das Gitter bewegt sich keinen Millimeter. Irgendwo muss ein Mechanismus sein.'); break; }
-        this.request({ type: 'door', id: it.id, pos, running: this.player.sprinting });
+        this.request({ type: 'door', id: it.id, pos, running: this.player.sprinting }, 'door:' + it.id);
         break;
-      case 'hatch': this.request({ type: 'hatch' }); break;
-      case 'drawer': this.request({ type: 'drawer', idx: it.id, pos: this.feet() }); break;
-      case 'fusebox': this.request({ type: 'fusebox' }); break;
-      case 'musicbox': this.request({ type: 'musicbox' }); break;
-      case 'front': this.request({ type: 'front' }); break;
+      case 'hatch': this.request({ type: 'hatch' }, 'hatch'); break;
+      case 'drawer': this.request({ type: 'drawer', idx: it.id, pos: this.feet() }, 'drawer:' + it.id); break;
+      case 'fusebox': this.request({ type: 'fusebox' }, 'fusebox'); break;
+      case 'musicbox': this.request({ type: 'musicbox' }, 'musicbox'); break;
+      case 'front': this.request({ type: 'front' }, 'front'); break;
       case 'safe': {
         const f = this.gs.flags;
         if (f.safeOpen) break;
@@ -593,9 +958,11 @@ class Game {
         this.openModal('keypad');
         ui.openKeypad((kind, code) => {
           if (kind === 'key') { audio.play('keypad'); return; }
-          const res = this.request({ type: 'safeCode', code });
-          if (res.ok) this.closeModal();
-          else ui.keypadError();
+          this.request({ type: 'safeCode', code }, 'safe').then((res) => {
+            if (res.busy || this.modal !== 'keypad') return;
+            if (res.ok) this.closeModal();
+            else ui.keypadError();
+          });
         });
         break;
       }
@@ -608,7 +975,7 @@ class Game {
       }
       case 'lever':
         if (holdsType(this.gs, this.pid, 'weight') && !this.gs.flags.leverWeight) {
-          this.request({ type: 'leverWeight', pos });
+          this.request({ type: 'leverWeight', pos }, 'lever');
         } else if (!this.gs.flags.leverWeight) {
           this.leverHeld = true;
           this.request({ type: 'lever', on: true, pos });
@@ -627,13 +994,9 @@ class Game {
     this.time += dt;
     const s = settings.get();
 
-    if (this.state === 'playing' || this.state === 'paused') {
-      // Die Welt läuft weiter (im Multiplayer wird ohnehin nicht pausiert)
-      if (this.state === 'playing') {
-        this.sim.setPose(this.pid, this.pose());
-        this.sim.update(dt);
-      }
-    }
+    const inRound = this.state === 'playing' || this.state === 'paused';
+    this.netStep();
+    if (this.online) this.remote.update(dt, this.gs.players, this.pid);
     for (const d of this.house.doors) d.update(dt);
     this.house.hatch.update(dt);
     this.syncWorld(dt);
@@ -641,14 +1004,15 @@ class Game {
     this.touch.show(this.input.touchMode && this.state === 'playing' && this.modal !== 'keypad');
     if (this.state === 'playing') {
       const me = this.me();
-      // Versteck vom Host beendet (z. B. herausgezogen)?
-      if (this.hideView && me.hide == null) this.hideView = null;
+      // Versteck vom Host beendet (z. B. herausgezogen)? Kurz warten, bis der
+      // Zustand des Hosts die eigene Anfrage enthält.
+      if (this.hideView && me.hide == null && this.time - this.hideView.since > 1) this.hideView = null;
       this.player.frozen = !!this.modal || !isActive(me) || me.hide != null || this.scareT > 0;
       this.player.update(dt, this.input, this.house.world, s);
       if (this.hideView) this.applyHideCamera();
       else if (this.scareT > 0) this.applyScareCamera(dt);
       else if (me.down) this.applyDownedCamera();
-      else if (me.dead) this.applySpectatorCamera();
+      else if (me.dead || me.escaped) this.applySpectatorCamera();
       this.distance += this.player.speedNow * dt;
       // Hebel nur halten, solange man daneben steht
       if (this.leverHeld && this.player.pos.distanceTo(this.fixtures.leverPos) > 2.2) this.releaseLever();
@@ -656,9 +1020,10 @@ class Game {
       this.updateHud();
       this.updateDanger(dt);
       this.checkEscape();
-    } else if (this.state === 'menu') {
+    } else if (this.state === 'menu' || this.state === 'lobby') {
       this.updateMenuCamera(dt);
     }
+    if (inRound) social.update(dt, this.camera);
     this.flashlight.update(dt, this.camera);
     audio.updateListener(this.camera);
     this.renderer.render(this.scene, this.camera);
@@ -673,6 +1038,53 @@ class Game {
         const room = roomAt(this.player.pos.x, this.player.pos.y + 0.1, this.player.pos.z);
         ui.setFps(`${this.fps.value} FPS · ${this.renderer.info.render.calls} Draws${room ? ' · ' + room.name : ''}`);
       }
+    }
+  }
+
+  /**
+   * Simulation (Solo/Host) und Netzwerk voranbringen. Läuft in Echtzeit:
+   * große Zeitsprünge (langsame Bilder) werden in 50-ms-Schritte zerlegt, damit
+   * die Kreatur nicht langsamer wird, wenn der Host ruckelt. Wird zusätzlich vom
+   * Hintergrund-Takt aufgerufen, falls der Host-Tab nicht sichtbar ist.
+   */
+  netStep() {
+    const now = performance.now();
+    const dt = Math.min(0.25, Math.max(0, (now - (this.lastStep ?? now)) / 1000));
+    this.lastStep = now;
+    this.session?.pulse();
+    if (this.state === 'playing' || this.state === 'paused') {
+      // Solo pausiert die Welt; im Koop läuft sie beim Host immer weiter
+      const pose = this.state === 'playing' || this.online ? this.pose() : null;
+      if (this.mode !== 'client' && (this.state === 'playing' || this.online)) {
+        this.sim.setPose(this.pid, pose);
+        for (let t = dt; t > 1e-4; t -= 0.05) this.sim.update(Math.min(t, 0.05));
+      }
+      this.session?.tick(dt, pose);
+      if (this.mode === 'client') {
+        this.statsT += dt;
+        if (this.statsT > CLIENT_STATS_RATE) { this.statsT = 0; this.session.request({ type: 'stats', distance: Math.round(this.distance) }); }
+      }
+    } else if (this.state === 'ended' && this.mode === 'host') {
+      this.session?.tick(dt, null);
+    }
+  }
+
+  /**
+   * Hintergrund-Takt im Koop: Browser drosseln requestAnimationFrame in
+   * verdeckten Tabs auf null. Ein Worker-Timer läuft weiter (20 Hz), damit die
+   * Welt beim Host nicht einfriert und niemand wegen Stille als getrennt gilt,
+   * wenn jemand kurz das Fenster wechselt.
+   */
+  startBackgroundTicker() {
+    try {
+      const src = 'setInterval(() => postMessage(0), 50);';
+      const worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      worker.onmessage = () => {
+        if (document.hidden && this.online) this.netStep();
+      };
+      this.bgWorker = worker;
+    } catch (err) {
+      console.info('[net] Hintergrund-Takt nicht verfügbar:', err?.message ?? err);
     }
   }
 
@@ -705,9 +1117,11 @@ class Game {
   applySpectatorCamera() {
     const others = Object.entries(this.gs.players).filter(([pid, p]) => pid !== this.pid && isActive(p) && p.pose);
     if (!others.length) return;
-    const [, p] = others[Math.floor(this.time / 12) % others.length];
-    this.camera.position.set(...p.pose.cam);
-    this.camera.rotation.set(p.pose.pitch, p.pose.yaw, 0, 'YXZ');
+    const [pid, p] = others[Math.floor(this.time / 12) % others.length];
+    const pose = this.remote.poseOf(pid) ?? p.pose; // interpoliert = ruhiges Bild
+    this.camera.position.set(...pose.cam);
+    this.camera.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
+    this.spectating = pid;
   }
 
   /** Nähe der Kreatur → roter Rand, Herzschlag, flackernde Lampe. */
@@ -756,8 +1170,13 @@ class Game {
         : me.reviver
           ? { title: 'Am Boden', text: 'Du wirst wiederbelebt …', frac: me.reviveT / REVIVE_TIME }
           : { title: 'Am Boden', text: `Ein Mitspieler kann dich noch ${Math.ceil(me.downT)} s lang wiederbeleben.`, frac: me.downT / DOWN_TIME });
-    } else if (me.dead) {
-      ui.setDowned({ title: 'Zuschauer', text: 'Du siehst deinen Mitspielern zu.', frac: null });
+    } else if (me.dead || (me.escaped && this.online)) {
+      const name = this.session?.info(this.spectating)?.name;
+      ui.setDowned({
+        title: me.escaped ? 'Entkommen' : 'Zuschauer',
+        text: name ? `Du siehst ${name} zu.` : 'Du siehst deinen Mitspielern zu.',
+        frac: null,
+      });
     } else {
       ui.setDowned(null);
     }
@@ -775,8 +1194,9 @@ class Game {
   checkEscape() {
     const f = this.gs.flags;
     const me = this.gs.players[this.pid];
-    if (f.frontOpen && !me.escaped && this.player.pos.z < -0.6) {
-      this.request({ type: 'escape' });
+    if (f.frontOpen && !me.escaped && !this._escapeSent && this.player.pos.z < -0.6) {
+      this._escapeSent = true;
+      this.request({ type: 'escape' }).then((res) => { if (!res.ok) this._escapeSent = false; });
     }
   }
 
