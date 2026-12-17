@@ -51,6 +51,83 @@ class AudioEngine {
     this.applyVolumes();
     settings.onChange(() => this.applyVolumes());
     for (const [name, url] of Object.entries(SOUND_FILES)) this.loadFile(name, url);
+    this.startAmbience();
+  }
+
+  /* ---------- Dauerhafte Klangkulisse ---------- */
+
+  /** Dauerschleife aus gefiltertem Rauschen. */
+  noiseLoop(dest, filters, gain) {
+    const c = this.ctx;
+    const src = c.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    let node = src;
+    for (const [type, freq, q] of filters) {
+      const f = c.createBiquadFilter();
+      f.type = type; f.frequency.value = freq; f.Q.value = q ?? 0.7;
+      node.connect(f);
+      node = f;
+    }
+    const g = c.createGain();
+    g.gain.value = gain;
+    node.connect(g).connect(dest);
+    src.start(0, Math.random() * 1.5);
+    return { src, gain: g, filter: node };
+  }
+
+  /**
+   * Regen auf dem Dach, Wind in den Ritzen und ein tiefes Brummen, dessen
+   * Lautstärke mit der Gefahr steigt. Läuft auf dem Musik-Bus („Musik & Atmosphäre“).
+   */
+  startAmbience() {
+    const c = this.ctx;
+    const amb = c.createGain();
+    amb.gain.value = 1;
+    amb.connect(this.music);
+    this.amb = {
+      out: amb,
+      rain: this.noiseLoop(amb, [['highpass', 900], ['lowpass', 5200]], 0.035),
+      rainLow: this.noiseLoop(amb, [['lowpass', 380]], 0.05),
+      wind: this.noiseLoop(amb, [['bandpass', 420, 2.2]], 0.0),
+    };
+    // Wind: langsame, unregelmäßige Böen (zwei LFOs auf Frequenz und Lautstärke)
+    const lfo = (freq, depth, param) => {
+      const o = c.createOscillator();
+      o.frequency.value = freq;
+      const g = c.createGain();
+      g.gain.value = depth;
+      o.connect(g).connect(param);
+      o.start();
+    };
+    this.amb.wind.gain.gain.value = 0.03;
+    lfo(0.07, 0.025, this.amb.wind.gain.gain);
+    lfo(0.11, 160, this.amb.wind.filter.frequency);
+    // Tiefes Brummen (zwei leicht verstimmte Sinustöne → Schwebung)
+    const drone = c.createGain();
+    drone.gain.value = 0.0;
+    drone.connect(amb);
+    for (const f of [41.2, 41.7, 61.9]) {
+      const o = c.createOscillator();
+      o.frequency.value = f;
+      const g = c.createGain();
+      g.gain.value = f > 60 ? 0.3 : 0.6;
+      o.connect(g).connect(drone);
+      o.start();
+    }
+    this.amb.drone = drone;
+  }
+
+  /**
+   * Klangkulisse an die Lage anpassen.
+   * @param {object} p { danger 0..1, sanity 0..1, inGame }
+   */
+  setAmbience({ danger = 0, sanity = 1, inGame = false }) {
+    if (!this.amb) return;
+    const t = this.ctx.currentTime;
+    const fear = Math.max(danger, (1 - sanity) * 0.6);
+    this.amb.drone.gain.setTargetAtTime(inGame ? 0.05 + fear * 0.22 : 0.03, t, 0.8);
+    this.amb.rain.gain.gain.setTargetAtTime(inGame ? 0.035 : 0.05, t, 1);
   }
 
   async loadFile(name, url) {
@@ -326,6 +403,68 @@ const SYNTHS = {
   revive(a, o, t) {
     a.tone(o, t, 0.5, { freq: 330, freqEnd: 495, gain: 0.15 });
     a.tone(o, t + 0.12, 0.6, { freq: 495, gain: 0.1 });
+  },
+  /** Donner: Knall + langes, tiefes Grollen */
+  thunder(a, o, t) {
+    a.noise(o, t, 0.5, { type: 'lowpass', freq: 2500, freqEnd: 300, gain: 0.5, attack: 0.01 });
+    a.noise(o, t + 0.05, 4.5, { type: 'lowpass', freq: 220, freqEnd: 60, gain: 1.4, attack: 0.25 });
+    a.noise(o, t + 0.6, 2.8, { type: 'lowpass', freq: 160, freqEnd: 50, gain: 0.9, attack: 0.4 });
+  },
+  /** Das Haus arbeitet: kurzes Knarzen von Holz */
+  creak(a, o, t) {
+    const c = a.ctx;
+    const osc = c.createOscillator();
+    osc.type = 'sawtooth';
+    const f0 = 60 + Math.random() * 70;
+    osc.frequency.setValueAtTime(f0, t);
+    osc.frequency.linearRampToValueAtTime(f0 * (1.2 + Math.random() * 0.5), t + 0.6);
+    const lfo = c.createOscillator();
+    lfo.frequency.value = 14 + Math.random() * 18;
+    const lg = c.createGain(); lg.gain.value = 12;
+    lfo.connect(lg).connect(osc.frequency);
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 600 + Math.random() * 500; bp.Q.value = 5;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.18, t + 0.12); g.gain.linearRampToValueAtTime(0.0008, t + 0.7);
+    osc.connect(bp).connect(g).connect(o);
+    osc.start(t); lfo.start(t); osc.stop(t + 0.75); lfo.stop(t + 0.75);
+  },
+  /** Fernes Klopfen in den Wänden */
+  knock(a, o, t) {
+    const n = 2 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < n; i++) {
+      a.noise(o, t + i * 0.32, 0.12, { type: 'lowpass', freq: 260, gain: 0.8 });
+      a.tone(o, t + i * 0.32, 0.12, { freq: 85, freqEnd: 55, gain: 0.35 });
+    }
+  },
+  /** Flüstern: Rauschen durch wandernde Formant-Filter in Silben-Hüllkurven */
+  whisper(a, o, t) {
+    const c = a.ctx;
+    const src = c.createBufferSource();
+    src.buffer = a.noiseBuf;
+    src.loop = true;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0, t);
+    const dur = 1.2 + Math.random() * 1.4;
+    // Silben
+    let tt = t;
+    while (tt < t + dur) {
+      const len = 0.08 + Math.random() * 0.18;
+      g.gain.linearRampToValueAtTime(0.12 + Math.random() * 0.14, tt + len * 0.3);
+      g.gain.linearRampToValueAtTime(0.005, tt + len);
+      tt += len + Math.random() * 0.08;
+    }
+    g.gain.linearRampToValueAtTime(0, tt + 0.05);
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
+    g.connect(hp);
+    for (const [f0, f1] of [[1400, 2600], [2400, 3400], [3600, 5200]]) {
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 6;
+      bp.frequency.setValueAtTime(f0, t);
+      for (let x = t; x < tt; x += 0.15) bp.frequency.linearRampToValueAtTime(f0 + Math.random() * (f1 - f0), x + 0.15);
+      src.connect(bp).connect(g);
+    }
+    hp.connect(o);
+    src.start(t, Math.random());
+    src.stop(tt + 0.1);
   },
   /** Ping-Markierung eines Mitspielers (dezenter Doppelton) */
   ping(a, o, t) {

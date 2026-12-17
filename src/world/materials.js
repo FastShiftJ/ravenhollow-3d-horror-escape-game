@@ -6,6 +6,17 @@
 import * as THREE from 'three';
 import { createTexture, TEXTURE_NAMES } from './textures.js';
 
+/*
+ * Robusteres Bump-Mapping: three.js normalisiert Bildschirm-Ableitungen, die an
+ * Polygonkanten oder bei manchen GPU-Treibern null sein können → NaN-Pixel.
+ * Die sind direkt auf dem Bildschirm unsichtbar (schwarz), würden aber im Bloom
+ * das ganze Bild verschmieren. Daher: sicher normalisieren, sonst Original-Normale.
+ */
+THREE.ShaderChunk.bumpmap_pars_fragment = THREE.ShaderChunk.bumpmap_pars_fragment
+  .replace('vec3 vSigmaX = normalize( dFdx( surf_pos.xyz ) );', 'vec3 dpx = dFdx( surf_pos.xyz ); vec3 dpy = dFdy( surf_pos.xyz );\n\t\tif ( dot( dpx, dpx ) < 1e-20 || dot( dpy, dpy ) < 1e-20 ) return surf_norm;\n\t\tvec3 vSigmaX = normalize( dpx );')
+  .replace('vec3 vSigmaY = normalize( dFdy( surf_pos.xyz ) );', 'vec3 vSigmaY = normalize( dpy );')
+  .replace('return normalize( abs( fDet ) * surf_norm - vGrad );', 'vec3 pn = abs( fDet ) * surf_norm - vGrad;\n\t\treturn dot( pn, pn ) > 1e-20 ? normalize( pn ) : surf_norm;');
+
 /**
  * Optionale Bilddateien, z. B.:
  * woodFloor: { map: 'textures/wood_albedo.jpg', normalMap: 'textures/wood_normal.jpg' }

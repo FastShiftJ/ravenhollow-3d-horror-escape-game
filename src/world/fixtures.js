@@ -9,6 +9,8 @@
  * = { kind, id, label(state) }.
  */
 import * as THREE from 'three';
+
+const _mv = new THREE.Vector3();
 import { FUSES_NEEDED } from '../config.js';
 
 /* ---------- Hinweis-Texturen ---------- */
@@ -532,9 +534,15 @@ export class Fixtures {
     this.powerLamp.material.emissive.setHex(f.power ? 0x20ff40 : 0xff2010);
     const powerTarget = f.power ? 1 : 0;
     this.power += (powerTarget - this.power) * (1 - Math.exp(-dt * 1.5));
+    const m = state.monster;
     for (const l of this.lamps) {
       // Altes Netz: leichtes Brummen + gelegentliche Aussetzer
-      const flick = Math.sin(time * 37 + l.phase) * 0.04 + (Math.sin(time * 1.3 + l.phase * 3) > 0.985 ? -0.8 : 0);
+      let flick = Math.sin(time * 37 + l.phase) * 0.04 + (Math.sin(time * 1.3 + l.phase * 3) > 0.985 ? -0.8 : 0);
+      // Ist die Kreatur nah, spielt das Licht verrückt
+      if (m && m.mode !== 'dormant') {
+        const d = l.light.position.distanceTo(_mv.set(m.pos[0], m.pos[1] + 1.5, m.pos[2]));
+        if (d < 7 && Math.sin(time * 23 + l.phase * 7) + Math.sin(time * 9.7) > 2 - (7 - d) / 3.5) flick = -0.92;
+      }
       l.light.intensity = this.power * l.base * Math.max(0, 1 + flick);
     }
     this.m.bulbOn.emissiveIntensity = this.power * 6;

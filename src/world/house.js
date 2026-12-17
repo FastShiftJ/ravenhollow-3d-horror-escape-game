@@ -272,7 +272,7 @@ export function buildHouse(scene, materials) {
   // Veranda vor der Haustür
   b.box('planks', 6.5, -0.2, -2.2, 9.5, 0, -0.1, true);
 
-  /* ---------- Lampenfassungen (Strom kommt in Phase 2) ---------- */
+  /* ---------- Lampenfassungen (leuchten erst, wenn der Strom wieder da ist) ---------- */
   const lampSpots = [];
   for (const r of ROOMS) {
     const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
@@ -558,7 +558,7 @@ function createHatch(parent, world, materials) {
 
   const hatch = {
     kind: 'hatch', id: 'hatch', name: 'Dachbodenluke', mesh: lid, open: false,
-    locked: true, // in Phase 2: verbarrikadiert (Bretter → Brecheisen)
+    locked: true, // verbarrikadiert: Bretter, Ketten, Schloss (siehe puzzles.js)
     center: new THREE.Vector3(6.8, 5.7, 6.8),
     label() {
       return this.open ? 'Leiter hochklappen' : (this.locked ? 'Dachbodenluke (vernagelt)' : 'Dachbodenluke öffnen');

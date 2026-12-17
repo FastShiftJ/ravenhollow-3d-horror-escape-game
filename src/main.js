@@ -17,7 +17,9 @@ import { ui } from './ui/ui.js';
 import { TouchControls } from './ui/touch.js';
 import { Input } from './engine/input.js';
 import { buildMaterials, materials } from './world/materials.js';
-import { buildHouse, roomAt } from './world/house.js';
+import { buildHouse, roomAt, POWERED_ROOMS } from './world/house.js';
+import { PostFX } from './fx/post.js';
+import { Atmosphere } from './fx/atmosphere.js';
 import { Fixtures } from './world/fixtures.js';
 import { Player } from './player.js';
 import { Flashlight } from './flashlight.js';
@@ -62,6 +64,14 @@ class Game {
     this.mode = 'solo'; // 'solo' | 'host' | 'client'
     this.session = null;
     this.busy = new Set(); // Client: laufende Anfragen (gegen Doppelklicks)
+    this.sanity = 1; // 1 = ruhig, 0 = Panik (nur Optik/Ton, lokal)
+    this.danger = 0;
+    this.resScale = 1; // dynamische Auflösung (sinkt, wenn die Bildrate einbricht)
+    this.slowWindows = 0;
+    this.fastWindows = 0;
+    this.houseSoundT = 12;
+    this.whisperT = 8;
+    this.exposureDip = 0;
   }
 
   get online() { return this.mode !== 'solo'; }
@@ -84,6 +94,7 @@ class Game {
     r.toneMappingExposure = 1.05;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
+    r.info.autoReset = false;
     this.applyQuality();
 
     this.scene = new THREE.Scene();
@@ -110,6 +121,10 @@ class Game {
     this.player = new Player(this.camera);
     this.player.onFootstep = (v) => audio.play('footstep', null, 0.25 + v * 0.5);
     this.flashlight = new Flashlight(this.scene, { shadowSize: q.shadow });
+    this.atmo = new Atmosphere(this.scene, this.house, materials, this.flashlight);
+    this.atmo.onThunder = (delay, vol) => setTimeout(() => audio.play('thunder', null, vol * (settings.get().strongEffects ? 1 : 0.6)), delay * 1000);
+    this.post = new PostFX(r, this.scene, this.camera);
+    this.applyQuality();
     this.interactor = new Interactor(this.camera, this.house.world);
     for (const it of this.house.interactables) this.interactor.add(it.mesh);
     this.fixtures = new Fixtures(this.scene, this.house, materials, this.interactor);
@@ -166,7 +181,11 @@ class Game {
     const q = QUALITY[settings.get().quality];
     // Touch-Geräte (Tablets/Handys) rendern höchstens mit Pixelverhältnis 1 – spart viel GPU-Last
     const cap = this.input?.touchMode ? Math.min(q.pixelRatio, 1) : q.pixelRatio;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, cap));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, cap) * this.resScale);
+    if (this.post) {
+      this.post.configure(settings.get().quality);
+      this.post.resize();
+    }
     if (this.flashlight && this.flashlight.light.shadow.mapSize.x !== q.shadow) {
       const sh = this.flashlight.light.shadow;
       sh.mapSize.set(q.shadow, q.shadow);
@@ -187,6 +206,7 @@ class Game {
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(innerWidth, innerHeight, false);
+    this.post?.resize();
   }
 
   /* ---------------- Runde ---------------- */
@@ -235,6 +255,8 @@ class Game {
     this.reviving = null;
     this.scareT = 0;
     this.monster.initialized = false;
+    this.sanity = 1;
+    this.danger = 0;
     this.hideView = null;
     this.busy.clear();
     this._escapeSent = false;
@@ -990,7 +1012,9 @@ class Game {
 
   frame() {
     this.timer.update();
-    const dt = Math.min(this.timer.getDelta(), 0.05);
+    this.renderer.info.reset(); // mehrere Render-Durchgänge pro Bild (Post-Processing) zusammenzählen
+    const rawDt = this.timer.getDelta();
+    const dt = Math.min(rawDt, 0.05);
     this.time += dt;
     const s = settings.get();
 
@@ -1026,18 +1050,98 @@ class Game {
     if (inRound) social.update(dt, this.camera);
     this.flashlight.update(dt, this.camera);
     audio.updateListener(this.camera);
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame(dt, inRound);
 
-    // FPS-Anzeige
+    // FPS-Anzeige + dynamische Auflösung
     this.fps.frames++;
-    this.fps.time += dt;
+    this.fps.time += rawDt;
     if (this.fps.time >= 0.5) {
       this.fps.value = Math.round(this.fps.frames / this.fps.time);
       this.fps.frames = 0; this.fps.time = 0;
+      if (this.state === 'playing') this.adaptResolution(this.fps.value);
       if (s.showFps && this.state === 'playing') {
         const room = roomAt(this.player.pos.x, this.player.pos.y + 0.1, this.player.pos.z);
         ui.setFps(`${this.fps.value} FPS · ${this.renderer.info.render.calls} Draws${room ? ' · ' + room.name : ''}`);
       }
+    }
+  }
+
+  /**
+   * Atmosphäre, Sanity und Nachbearbeitung, dann das Bild rendern.
+   */
+  renderFrame(dt, inRound) {
+    const strong = settings.get().strongEffects;
+    const gameTime = inRound || this.state === 'ended' ? this.gs.time : this.time;
+    this.atmo.update(dt, this.camera, gameTime, this.gs.seed ?? 1, this.renderer.getPixelRatio());
+    const flash = this.atmo.flash * (strong ? 1 : 0.3);
+    this.ambient.intensity = 0.55 * (1 + flash * 1.6);
+    if (!strong) for (const l of this.house.moonLights) l.intensity = l.userData.base * (1 + flash * 22);
+
+    if (this.state === 'playing') this.updateSanity(dt);
+    const panic = 1 - this.sanity;
+    // Kurze Belichtungs-Einbrüche bei wenig Sanity („mir wird schwarz vor Augen“)
+    this.exposureDip = Math.max(0, this.exposureDip - dt * 3);
+    if (strong && panic > 0.55 && Math.random() < dt * panic * 0.25) this.exposureDip = 0.5 + Math.random() * 0.4;
+    const inGame = this.state === 'playing' || this.state === 'paused';
+    const danger = inGame ? this.danger : 0;
+    audio.setAmbience({ danger, sanity: this.sanity, inGame });
+
+    this.post.render(dt, {
+      time: this.time,
+      grain: (0.045 + panic * 0.07 + danger * 0.03) * (strong ? 1 : 0.35),
+      vignette: inGame ? 0.32 + panic * 0.55 : 0.4,
+      aberration: (danger * 0.012 + Math.max(0, panic - 0.5) * 0.006) * (strong ? 1 : 0.3),
+      desaturate: inGame ? 0.1 + panic * 0.45 : 0.15,
+      exposure: 1 - this.exposureDip * 0.6,
+    });
+  }
+
+  /**
+   * Sanity: sinkt im Dunkeln (ohne Lampe, kein Strom im Raum) und in der Nähe
+   * der Kreatur, erholt sich im Licht. Wirkt nur auf Bild und Ton.
+   */
+  updateSanity(dt) {
+    const me = this.me();
+    if (!isActive(me) && !me.down && me.hide == null) { this.sanity = Math.min(1, this.sanity + dt * 0.2); return; }
+    const p = this.player.pos;
+    const room = roomAt(p.x, p.y + 0.1, p.z);
+    const roomLit = this.fixtures.power > 0.5 && room && POWERED_ROOMS.includes(room.id);
+    const lampLit = this.flashlight.on && this.flashlight.battery > 0;
+    let rate = roomLit ? 1 / 25 : lampLit ? 1 / 60 : -1 / 75;
+    rate -= this.danger * 0.03;
+    if (me.hide != null) rate = Math.min(rate, -1 / 120); // eng und dunkel
+    this.sanity = Math.max(0, Math.min(1, this.sanity + rate * dt));
+
+    // Flüstern, wenn die Nerven blank liegen
+    const panic = 1 - this.sanity;
+    if (panic > 0.5) {
+      this.whisperT -= dt;
+      if (this.whisperT <= 0) {
+        this.whisperT = 5 + Math.random() * 9 * (1.4 - panic);
+        const a = Math.random() * Math.PI * 2;
+        const c = this.camera.position;
+        audio.play('whisper', [c.x + Math.cos(a) * 1.4, c.y + 0.1, c.z + Math.sin(a) * 1.4], 0.4 + (panic - 0.5) * 1.2);
+      }
+    }
+    // Das Haus arbeitet: Knarzen und Klopfen in der Nähe
+    this.houseSoundT -= dt;
+    if (this.houseSoundT <= 0) {
+      this.houseSoundT = 9 + Math.random() * 22;
+      const a = Math.random() * Math.PI * 2, d = 4 + Math.random() * 6;
+      audio.play(Math.random() < 0.75 ? 'creak' : 'knock', [p.x + Math.cos(a) * d, p.y + 1 + Math.random() * 1.5, p.z + Math.sin(a) * d], 0.6 + Math.random() * 0.4);
+    }
+  }
+
+  /** Dynamische Auflösung: hält die Bildrate, indem die Render-Auflösung nachgibt. */
+  adaptResolution(fps) {
+    if (fps < 48) { this.slowWindows++; this.fastWindows = 0; } else if (fps > 57) { this.fastWindows++; this.slowWindows = 0; } else { this.slowWindows = this.fastWindows = 0; }
+    let next = this.resScale;
+    if (this.slowWindows >= 3 && this.resScale > 0.6) next = this.resScale - 0.1;
+    if (this.fastWindows >= 12 && this.resScale < 1) next = this.resScale + 0.1;
+    if (next !== this.resScale) {
+      this.resScale = Math.round(next * 10) / 10;
+      this.slowWindows = this.fastWindows = 0;
+      this.applyQuality();
     }
   }
 
@@ -1137,6 +1241,7 @@ class Game {
     if (hunted) danger = Math.max(danger, 0.75);
     if (!isActive(me) && !me.down) danger = 0;
     ui.setDanger(danger * 0.85);
+    this.danger = danger;
     if (this.scareT <= 0) this.flashlight.flicker = Math.max(0, Math.min(1, (6 - d) / 4)) * (m.mode === 'dormant' ? 0.4 : 1);
     // Herzschlag: schneller und lauter, je näher sie ist
     if (danger > 0.12) {

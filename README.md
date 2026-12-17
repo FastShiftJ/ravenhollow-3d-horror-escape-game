@@ -3,10 +3,11 @@
 Kooperatives 3D-Horror-Escape-Spiel (1–4 Spieler) für den Browser.
 Fast-Shift_J Studios · Three.js · Vite · statisch hostbar (Cloudflare Pages).
 
-> Stand: **Phase 4** – Haus, Steuerung (Tastatur/Maus und Touch), Taschenlampe,
+> Stand: **Phase 5 (komplett)** – Haus, Steuerung (Tastatur/Maus und Touch), Taschenlampe,
 > Gegenstände, Inventar, komplette Escape-Kette, die Kreatur „Der Hausherr“ mit
-> Verstecken, Wiederbeleben und Game Over sowie Koop-Multiplayer für 2–4 Spieler
-> mit Roomcode, Lobby, Chat und Pings. Atmosphäre/Audio-Feinschliff (Phase 5) folgt.
+> Verstecken, Wiederbeleben und Game Over, Koop-Multiplayer für 2–4 Spieler
+> mit Roomcode, Lobby, Chat und Pings sowie Atmosphäre: Gewitter, Post-Processing,
+> Sanity-Effekte, räumliche Klangkulisse und dynamische Auflösung.
 
 ## Die Escape-Kette
 
@@ -64,6 +65,39 @@ Die Kreatur läuft beim Host (solo im eigenen Browser) als Teil der Simulation
 | Albtraum | 1,7 / 4,45 m/s | 1,4× | 18 m | 20 s | 1 |
 
 Zum Vergleich: Der Spieler geht 2,5 m/s und rennt 4,6 m/s (begrenzt durch Ausdauer).
+
+## Atmosphäre & Grafik
+
+- **Licht:** Nur die eigene Taschenlampe wirft Schatten (Performance). Mitspieler-Lampen,
+  Mondlicht durch die Ritzen der vernagelten Fenster und die Deckenlampen (nach dem Strom)
+  sind schattenlose Lichter. Lampen brummen, setzen aus und spielen verrückt, wenn die Kreatur
+  in der Nähe ist.
+- **Gewitter:** Blitze zucken durch die Fenster, der Donner folgt je nach Entfernung 0,4–3 s später.
+  Die Blitze werden aus Seed und Spielzeit berechnet – im Koop sehen alle dieselben Blitze,
+  ohne zusätzliche Netzwerkpakete.
+- **Staub & Lichtkegel:** Schwebender Staub, der nur im Lichtkegel aufleuchtet, und ein weicher
+  Lichtkegel (additive Geometrie statt teurem Raymarching).
+- **Post-Processing** (`src/fx/post.js`): dezenter Bloom (Mittel/Hoch), Filmkorn, Vignette,
+  Entsättigung und chromatische Aberration bei Gefahr – zusammengefasst in einem einzigen
+  Vollbild-Shader am Ende.
+- **Sanity:** Im Dunkeln (ohne Lampe, kein Strom im Raum), im Versteck und in der Nähe der Kreatur
+  sinken die Nerven: Vignette zieht sich zu, das Bild wird farblos und körnig, kurze
+  Schwarzblenden, Flüstern aus wechselnden Richtungen. Licht beruhigt wieder. Rein optisch/akustisch.
+- **Klang** (alles prozedural über die Web Audio API, räumlich per HRTF-PannerNode):
+  Regen, Wind in Böen, tiefes Brummen, das mit der Gefahr anschwillt, Donner, knarzendes Holz
+  und Klopfen in den Wänden, Schritte und Atem der Kreatur mit Richtung, Herzschlag bei Nähe.
+- **Barrierefreiheit:** Einstellung „Starke Bildeffekte“ ausschalten schwächt Blitze, Filmkorn,
+  Flackern und Aberration deutlich ab. `prefers-reduced-motion` stoppt Menü-Animationen.
+
+### Performance
+
+- Haus aus wenigen verschmolzenen Meshes (ein Draw-Call pro Material), nur 1 Schattenlicht.
+- **Dynamische Auflösung:** Fällt die Bildrate im Spiel unter ~48 FPS, sinkt die Render-Auflösung
+  schrittweise (bis 60 %), und steigt wieder, wenn Luft ist.
+- Qualitätsstufen: *Niedrig* (Pixel-Ratio 0,75, 512er Schatten, kein Bloom, kein MSAA),
+  *Mittel* (1,0, 1024er Schatten, Bloom, 4× MSAA), *Hoch* (1,5, 1024er Schatten, Bloom, 4× MSAA).
+  Touch-Geräte rendern höchstens mit Pixel-Ratio 1.
+- „FPS anzeigen“ in den Einstellungen zeigt Bildrate, Draw-Calls und aktuellen Raum.
 
 ## Lokal starten
 
@@ -205,6 +239,8 @@ src/
   world/builder.js     Geometrie-Verschmelzung nach Material (wenige Draw-Calls)
   world/materials.js   PBR-Materialbibliothek (+ MATERIAL_OVERRIDES für echte Texturen)
   world/textures.js    Prozedurale Texturen (Holzdielen, Tapete, Fliesen, …)
+  fx/post.js           Post-Processing (Bloom, Korn, Vignette, Aberration)
+  fx/atmosphere.js     Gewitter/Blitze, Staub, Lichtkegel
   util/rng.js          Seed-basierter Zufall
   ui/                  Menü, HUD, Einstellungen (Liquid Glass, #FF7A1A), Touch-Steuerung (touch.js/css),
                        Lobby/Beitreten (lobby.js), Chat/Rufe/Pings (social.js)

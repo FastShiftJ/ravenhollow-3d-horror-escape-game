@@ -14,6 +14,7 @@ export const DEFAULTS = Object.freeze({
   invertY: false,
   fov: 75,
   showFps: false,
+  strongEffects: true, // Blitze, Filmkorn, Bildflackern (aus = abgeschwächt, z. B. bei Lichtempfindlichkeit)
   difficulty: 'normal', // easy | normal | nightmare
 });
 
@@ -29,6 +30,7 @@ function sanitize(raw) {
   if (Number.isFinite(raw.fov)) s.fov = Math.min(95, Math.max(60, raw.fov));
   s.invertY = !!raw.invertY;
   s.showFps = !!raw.showFps;
+  s.strongEffects = raw.strongEffects !== false;
   if (['easy', 'normal', 'nightmare'].includes(raw.difficulty)) s.difficulty = raw.difficulty;
   return s;
 }

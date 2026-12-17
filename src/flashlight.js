@@ -42,7 +42,7 @@ export class Flashlight {
    */
   constructor(scene, opts = {}) {
     this.on = false;
-    this.has = false; // muss erst gefunden werden (Phase 2)
+    this.has = false; // muss erst gefunden werden
     this.battery = 1;
     this.drain = opts.drainPerSecond ?? 1 / 240;
     this.baseIntensity = 110;

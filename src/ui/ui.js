@@ -206,6 +206,7 @@ function syncSettings() {
   $('#set-fov').value = s.fov;
   $('#set-invert').checked = s.invertY;
   $('#set-fps').checked = s.showFps;
+  $('#set-effects').checked = s.strongEffects;
 }
 
 function initSettingsForm() {
@@ -221,6 +222,7 @@ function initSettingsForm() {
   bindRange('#set-fov', 'fov');
   $('#set-invert').addEventListener('change', (e) => settings.set({ invertY: e.target.checked }));
   $('#set-fps').addEventListener('change', (e) => settings.set({ showFps: e.target.checked }));
+  $('#set-effects').addEventListener('change', (e) => settings.set({ strongEffects: e.target.checked }));
 
   // Schwierigkeit (Solo; im Multiplayer wählt der Host in der Lobby)
   const syncDifficulty = () => {
