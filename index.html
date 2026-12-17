@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#050506" />
+  <meta name="description" content="RAVENHOLLOW – Das Haus am Ende der Straße. Kooperatives 3D-Horror-Escape-Spiel für 1–4 Spieler im Browser. Fast-Shift_J Studios." />
+  <title>RAVENHOLLOW – Das Haus am Ende der Straße</title>
+  <meta name="claude:search" content="Ein kooperatives 3D-Horror-Escape-Spiel aus der Ich-Perspektive im Browser. Man erkundet mit einer Taschenlampe ein dunkles, verlassenes zweistöckiges Haus mit Keller und Dachboden und sucht einen Weg nach draußen. Dunkles Hauptmenü mit Glas-Kacheln und orangem Akzent; ähnlich wie Escape-Room- und Survival-Horror-Spiele." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050506'/%3E%3Cpath d='M32 10 10 28v26h16V40h12v14h16V28z' fill='none' stroke='%23FF7A1A' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <canvas id="game" tabindex="0" aria-label="Spielansicht"></canvas>
+
+  <!-- ============ HUD ============ -->
+  <div id="hud" class="hidden" aria-live="polite">
+    <div class="hud-objective glass" id="hud-objective">
+      <span class="eyebrow">Ziel</span>
+      <span id="objective-text">Sieh dich um.</span>
+    </div>
+    <div class="crosshair" id="crosshair"></div>
+    <div class="hud-hint" id="hud-hint"><kbd>E</kbd><span id="hint-text"></span></div>
+    <div class="hud-bottom-left glass" id="hud-battery">
+      <svg viewBox="0 0 24 24" class="icon"><path d="M9 2h6l1 5-2 3v11a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V10L8 7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      <div class="battery"><div class="battery-fill" id="battery-fill"></div></div>
+      <div class="stamina"><div class="stamina-fill" id="stamina-fill"></div></div>
+    </div>
+    <div class="hud-messages" id="hud-messages"></div>
+    <div class="hud-fps" id="hud-fps"></div>
+  </div>
+
+  <!-- ============ Ladebildschirm ============ -->
+  <section id="loading" class="screen">
+    <div class="loading-inner">
+      <div class="studio">Fast-Shift_J Studios</div>
+      <h1 class="logo">RAVENHOLLOW</h1>
+      <div class="subtitle">Das Haus am Ende der Straße</div>
+      <div class="progress"><div class="progress-fill" id="progress-fill"></div></div>
+      <div class="progress-label" id="progress-label">Initialisiere …</div>
+    </div>
+  </section>
+
+  <!-- ============ Hauptmenü ============ -->
+  <section id="menu" class="screen hidden">
+    <div class="menu-wrap">
+      <header class="menu-header">
+        <div class="studio">Fast-Shift_J Studios</div>
+        <h1 class="logo">RAVENHOLLOW</h1>
+        <div class="subtitle">Das Haus am Ende der Straße</div>
+      </header>
+      <div class="bento">
+        <button class="tile tile-hero glass" data-action="solo">
+          <span class="eyebrow">Einzelspieler</span>
+          <span class="tile-title">Solo spielen</span>
+          <span class="tile-text">Du wachst allein im Haus auf. Finde einen Weg nach draußen – bevor er dich findet.</span>
+          <span class="tile-cta">Starten <span aria-hidden="true">→</span></span>
+        </button>
+        <button class="tile glass" data-action="create">
+          <span class="eyebrow">Koop · 2–4 Spieler</span>
+          <span class="tile-title">Raum erstellen</span>
+          <span class="tile-text">Erstelle einen Roomcode und lade Freunde ein.</span>
+        </button>
+        <button class="tile glass" data-action="join">
+          <span class="eyebrow">Koop</span>
+          <span class="tile-title">Raum beitreten</span>
+          <span class="tile-text">Gib den 6-stelligen Code ein.</span>
+        </button>
+        <div class="tile glass tile-name">
+          <label class="eyebrow" for="name-input">Spielername</label>
+          <input id="name-input" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Namenlos" />
+        </div>
+        <button class="tile glass" data-action="settings">
+          <span class="eyebrow">Optionen</span>
+          <span class="tile-title">Einstellungen</span>
+          <span class="tile-text">Grafik, Lautstärke, Maus.</span>
+        </button>
+        <div class="tile glass tile-controls">
+          <span class="eyebrow">Steuerung</span>
+          <ul class="keys">
+            <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Bewegen</li>
+            <li><kbd>Shift</kbd> Rennen (laut)</li>
+            <li><kbd>Strg</kbd>/<kbd>C</kbd> Schleichen</li>
+            <li><kbd>E</kbd> Interagieren</li>
+            <li><kbd>F</kbd> Taschenlampe</li>
+            <li><kbd>Esc</kbd> Pause</li>
+          </ul>
+        </div>
+      </div>
+      <footer class="menu-footer">Kopfhörer empfohlen · Nur echte Mutige spielen mit Ton.</footer>
+    </div>
+  </section>
+
+  <!-- ============ Pause ============ -->
+  <section id="pause" class="screen hidden">
+    <div class="panel glass pause-panel">
+      <span class="eyebrow">Pausiert</span>
+      <h2>Halt den Atem an.</h2>
+      <div class="stack">
+        <button class="btn primary" data-action="resume">Weiterspielen</button>
+        <button class="btn" data-action="settings">Einstellungen</button>
+        <button class="btn danger" data-action="quit">Zum Hauptmenü</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Einstellungen ============ -->
+  <section id="settings" class="screen modal hidden" role="dialog" aria-label="Einstellungen">
+    <div class="panel glass settings-panel">
+      <div class="panel-head">
+        <h2>Einstellungen</h2>
+        <button class="icon-btn" data-action="close-settings" aria-label="Schließen">✕</button>
+      </div>
+      <div class="settings-grid">
+        <label>Grafikqualität
+          <div class="seg" id="set-quality">
+            <button data-v="low">Niedrig</button><button data-v="medium">Mittel</button><button data-v="high">Hoch</button>
+          </div>
+        </label>
+        <label>Gesamtlautstärke <input type="range" id="set-master" min="0" max="1" step="0.01" /></label>
+        <label>Effekte <input type="range" id="set-sfx" min="0" max="1" step="0.01" /></label>
+        <label>Atmosphäre <input type="range" id="set-music" min="0" max="1" step="0.01" /></label>
+        <label>Maus-Empfindlichkeit <input type="range" id="set-sens" min="0.2" max="3" step="0.05" /></label>
+        <label>Sichtfeld (FOV) <input type="range" id="set-fov" min="60" max="95" step="1" /></label>
+        <label class="check"><input type="checkbox" id="set-invert" /> Maus-Y invertieren</label>
+        <label class="check"><input type="checkbox" id="set-fps" /> FPS anzeigen</label>
+      </div>
+      <p class="hint-small">Grafikqualität „Niedrig“ reduziert Auflösung und Schatten – ideal für ältere Laptops. Einstellungen werden lokal gespeichert.</p>
+    </div>
+  </section>
+
+  <div id="toast" class="toast glass hidden"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
