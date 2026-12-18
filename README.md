@@ -39,7 +39,7 @@ Raum-IDs). Türen, Fenster, Treppen, Keller, Dachboden und Möbel entstehen auto
 Positionen aller Gegenstände und der Tresorcode werden pro Runde über einen Seed
 festgelegt (den der Host erzeugt) – jede Runde ist anders.
 
-1. **Taschenlampe** im Wohnzimmer (Startraum). Batterien sind Verbrauchsgut (`R` wechselt).
+1. **Taschenlampe** hat jeder Spieler von Anfang an (Slot 1, eingeschaltet). Batterien sind Verbrauchsgut (`R` wechselt).
 2. **Kellerschlüssel** liegt in einer Schublade im Erd- oder Obergeschoss.
 3. **Sicherungen** (2–4, je nach Haus) im Haus verteilt → **Sicherungskasten** im Keller → Strom geht teilweise an.
 4. **Tresor** im Arbeitszimmer (Tastenfeld braucht Strom). Die vier Ziffern stecken in

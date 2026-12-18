@@ -7,7 +7,7 @@
  * reines JSON und lässt sich direkt an Clients übertragen.
  *
  * Escape-Kette (pro Runde zufällig verteilt über einen Seed):
- *  1. Taschenlampe im Wohnzimmer (Startraum), Batterien als Verbrauchsgut
+ *  1. Taschenlampe hat jeder von Anfang an, Batterien als Verbrauchsgut
  *  2. Kellerschlüssel in einer Schublade (EG/OG)
  *  3. Sicherungen im Haus (2–4, je nach Hausgröße) → Sicherungskasten im Keller → Strom
  *  4. Tresor im Arbeitszimmer (Tastenfeld braucht Strom), 4-stelliger Code:
@@ -112,8 +112,14 @@ export function setupRound(seed, difficulty, house, playerIds) {
     return id;
   };
 
-  // 1. Taschenlampe(n) im Wohnzimmer – eine pro Spieler, damit niemand im Dunkeln steht
-  for (let i = 0; i < Math.max(1, playerIds.length); i++) add('flashlight', take(['living']));
+  // 1. Jeder Spieler startet mit einer eigenen Taschenlampe in Slot 1
+  for (const pid of playerIds) {
+    const id = add('flashlight', null);
+    state.items[id].holder = pid;
+    state.inventories[pid][0] = id;
+  }
+  // Ohne Spieler (Menü-Kulisse) liegt eine im Wohnzimmer
+  if (!playerIds.length) add('flashlight', take(['living']));
   // Batterien (Anzahl je Schwierigkeit), eine davon gern in einer Schublade
   for (let i = 0; i < diff.batteries + house.def.extraBatteries; i++) {
     add('battery', i === 0 ? takeDrawer(EARLY_ROOMS) : take([...EARLY_ROOMS, ...CELLAR_ROOMS]));
@@ -606,7 +612,7 @@ export function objectiveFor(state, pid) {
   const count = (type) => Object.values(state.items).filter((i) => i.type === type).length;
   if (!holdsType(state, pid, 'flashlight') && !state.players[pid]?.escaped) {
     const lying = Object.values(state.items).some((i) => i.type === 'flashlight' && !i.holder);
-    if (lying) return 'Finde eine Taschenlampe. Sie muss hier im Wohnzimmer liegen.';
+    if (lying) return 'Du hast deine Taschenlampe verloren. Heb eine auf.';
   }
   if (!f.power) {
     if (state.doors.cellar.locked) return 'Der Keller ist verschlossen. Durchsuche Schubladen nach dem Kellerschlüssel.';

@@ -290,7 +290,9 @@ class Game {
     this.selected = 0;
     this.distance = 0;
     this.flashlight.battery = 1;
-    this.flashlight.on = false;
+    // Jeder startet mit eingeschalteter Taschenlampe in der Hand
+    this.flashlight.has = holdsType(state, this.pid, 'flashlight');
+    this.flashlight.on = this.flashlight.has;
     this.flashlight.drain = DIFFICULTY[this.difficulty].drain;
     this.flashlight.flicker = 0;
     this.leverHeld = false;
@@ -451,7 +453,7 @@ class Game {
       ? `Ihr wacht im Wohnzimmer auf. ${ids.length > 1 ? 'Bleibt zusammen – oder teilt euch auf.' : ''}`
       : this.input.touchMode
       ? 'Du wachst im Wohnzimmer auf. Links bewegen, rechts wischen zum Umsehen.'
-      : 'Du wachst im Wohnzimmer auf. Es ist stockdunkel.', 5000);
+      : 'Du wachst im Wohnzimmer auf. Nur deine Taschenlampe hilft gegen die Dunkelheit. [F]', 5000);
     setTimeout(() => {
       if (this.state === 'playing') ui.message('Sei leise. Etwas lebt in diesem Haus.', 4500);
     }, 5200);
